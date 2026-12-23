@@ -103,6 +103,15 @@ powershell -ExecutionPolicy Bypass -File scripts/run-freefall-windows.ps1
 
 ```
 
+### Option 3: Pre-Built Windows App (No Rust Needed)
+
+1. Download **`freefall-windows-x64.zip`** from [**Releases**](https://github.com/voyager67/freefall-windows/releases) and extract it.
+2. Make sure [Python 3.11+](https://www.python.org/downloads/) is installed, then install the Freefall brain once in PowerShell:
+
+   ```powershell
+   pip install git+https://github.com/voyager67/freefall-windows.git
+   ```
+
 ## 🧠 Models & Free Local Ollama
 
 Freefall is **100% Bring-Your-Own-Key (BYOK) or Local**—no subscription, no middleman proxy:
