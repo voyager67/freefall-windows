@@ -1,0 +1,779 @@
+// Freefall Desktop App for Windows — Main Popover, Onboarding, Voice, History, Routines & Settings
+
+const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
+const listen = (ev, cb) => window.__TAURI__.event.listen(ev, cb);
+
+const $ = (id) => document.getElementById(id);
+function escHtml(v) {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+let appState = {
+  settings: null,
+  providers: [],
+  keys_saved: {},
+  app_notes: {},
+  routines: [],
+  history: [],
+  brain_log_path: "",
+  activeTask: null,
+  stepsById: new Map(),
+  connected: false,
+  liveOn: false,
+  taskStartedMs: null,
+  confirmId: null,
+  confirmTimer: null,
+  pendingRoutine: null,
+};
+
+// ------------------------------------------------------------------ Web Audio 24 kHz PCM16 Mic Capture
+let micStream = null;
+let audioCtx = null;
+let processor = null;
+let isRecording = false;
+let micStarting = false;
+let micPeak = 0;
+let micStartedMs = 0;
+
+function downsampleTo24kPcm16(float32, inputRate) {
+  const targetRate = 24000;
+  const ratio = inputRate / targetRate;
+  const newLen = Math.max(1, Math.floor(float32.length / ratio));
+  const pcm = new Int16Array(newLen);
+  for (let i = 0; i < newLen; i++) {
+    const idx = Math.min(float32.length - 1, Math.floor(i * ratio));
+    const s = Math.max(-1, Math.min(1, float32[idx]));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return Array.from(new Uint8Array(pcm.buffer));
+}
+
+async function startMic() {
+  if (isRecording || micStarting) return;
+  micStarting = true;
+  try {
+    if (!appState.connected) {
+      const note = await invoke("connect_session");
+      appendLog(note);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") await audioCtx.resume();
+    const src = audioCtx.createMediaStreamSource(micStream);
+    processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    micPeak = 0;
+    micStartedMs = Date.now();
+    processor.onaudioprocess = (e) => {
+      if (!isRecording) return;
+      const samples = e.inputBuffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i += 8) {
+        const a = Math.abs(samples[i]);
+        if (a > micPeak) micPeak = a;
+      }
+      const bytes = downsampleTo24kPcm16(samples, audioCtx.sampleRate);
+      invoke("send_audio_chunk", { pcm: bytes }).catch(() => {});
+    };
+    src.connect(processor);
+    processor.connect(audioCtx.destination);
+    isRecording = true;
+    $("btn-ptt").classList.add("recording");
+    $("btn-ptt").textContent = "🎤 Listening...";
+    setActivity("Listening", true);
+    window.speechSynthesis?.cancel();
+  } catch (err) {
+    appendLog(`Microphone error: ${err.message || err}`);
+  } finally {
+    micStarting = false;
+  }
+}
+
+async function stopMic(sendEnd = true) {
+  if (!isRecording) return;
+  isRecording = false;
+  $("btn-ptt").classList.remove("recording");
+  $("btn-ptt").textContent = "🎤 Hold to Talk";
+  if (processor) { processor.disconnect(); processor = null; }
+  if (audioCtx) { await audioCtx.close().catch(() => {}); audioCtx = null; }
+  if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  if (Date.now() - micStartedMs > 1000 && micPeak < 0.0005) {
+    appendLog("Microphone appears silent — check Windows microphone privacy settings or input device.");
+  }
+  if (sendEnd) {
+    invoke("send_audio_end").catch((e) => appendLog(`audio end: ${e}`));
+  }
+}
+
+let playbackCtx = null;
+let nextPlayTime = 0;
+
+function stopVoiceOut() {
+  if (playbackCtx) {
+    playbackCtx.close().catch(() => {});
+    playbackCtx = null;
+    nextPlayTime = 0;
+  }
+}
+
+function playVoiceOutPcm(bytes) {
+  if (!bytes || bytes.length < 2) return;
+  try {
+    if (!playbackCtx) {
+      playbackCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+      nextPlayTime = playbackCtx.currentTime;
+    }
+    if (playbackCtx.state === "suspended") {
+      playbackCtx.resume().catch(() => {});
+    }
+    const u8 = new Uint8Array(bytes);
+    const samples = Math.floor(u8.byteLength / 2);
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const buf = playbackCtx.createBuffer(1, samples, 24000);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < samples; i++) {
+      ch[i] = dv.getInt16(i * 2, true) / 32768.0;
+    }
+    const src = playbackCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(playbackCtx.destination);
+    const startAt = Math.max(playbackCtx.currentTime, nextPlayTime);
+    src.start(startAt);
+    nextPlayTime = startAt + buf.duration;
+  } catch (_) {}
+}
+
+function speakText(text) {
+  if (!appState.settings?.speak_replies || !window.speechSynthesis || !text) return;
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  window.speechSynthesis.speak(u);
+}
+
+// ------------------------------------------------------------------ UI Helpers
+function setActivity(label, active = false) {
+  const pill = $("activity-pill");
+  pill.textContent = label;
+  pill.classList.toggle("active", active);
+}
+
+function appendLog(msg) {
+  const box = $("log-box");
+  const line = document.createElement("div");
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  box.prepend(line);
+  while (box.children.length > 30) box.lastChild.remove();
+}
+
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  ["popover", "routines", "history", "settings"].forEach((t) => {
+    $(`tab-${t}`).classList.toggle("hidden", t !== name);
+  });
+}
+
+function renderProviders(selectEl, selected) {
+  selectEl.innerHTML = "";
+  for (const p of appState.providers) {
+    const opt = document.createElement("option");
+    opt.value = p.name;
+    opt.textContent = p.name;
+    if (p.name === selected) opt.selected = true;
+    selectEl.appendChild(opt);
+  }
+}
+
+function providerMeta(name) {
+  return appState.providers.find((p) => p.name === name) || appState.providers[0];
+}
+
+function renderKeysList() {
+  const wrap = $("keys-list");
+  wrap.innerHTML = "";
+  for (const p of appState.providers) {
+    if (!p.key_account) continue;
+    const saved = !!appState.keys_saved[p.key_account];
+    const row = document.createElement("div");
+    row.className = "row gap";
+    row.innerHTML = `
+      <span style="width:90px;font-weight:600;">${p.name}</span>
+      <input type="password" placeholder="${saved ? "•••••••• (saved)" : p.key_hint}" class="grow" data-acc="${p.key_account}" />
+      <button class="btn ghost small" data-save="${p.key_account}">Save</button>
+      ${saved ? `<button class="btn ghost small" data-del="${p.key_account}">✕</button>` : ""}
+    `;
+    wrap.appendChild(row);
+  }
+  wrap.querySelectorAll("[data-save]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const acc = btn.dataset.save;
+      const input = wrap.querySelector(`input[data-acc="${acc}"]`);
+      const val = input.value.trim();
+      if (!val) return;
+      try {
+        appState.keys_saved = await invoke("save_api_key", { account: acc, secret: val });
+        input.value = "";
+        await refreshStateFromBackend();
+        appendLog(`Saved ${acc} in Windows Credential Manager.`);
+      } catch (e) {
+        appendLog(`Key save failed: ${e}`);
+      }
+    });
+  });
+  wrap.querySelectorAll("[data-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const acc = btn.dataset.del;
+      appState.keys_saved = await invoke("delete_api_key", { account: acc });
+      renderKeysList();
+      appendLog(`Removed ${acc} from Windows Credential Manager.`);
+    });
+  });
+}
+
+function renderAppNotes() {
+  const wrap = $("notes-list");
+  wrap.innerHTML = "";
+  const entries = Object.entries(appState.app_notes || {});
+  if (!entries.length) {
+    wrap.innerHTML = `<div class="muted small">No per-app notes saved.</div>`;
+    return;
+  }
+  for (const [appName, list] of entries) {
+    list.forEach((note, idx) => {
+      const row = document.createElement("div");
+      row.className = "row gap";
+      row.innerHTML = `<span class="pill">${escHtml(appName)}</span><span class="grow small">${escHtml(note)}</span><button class="btn ghost small">✕</button>`;
+      row.querySelector("button").addEventListener("click", async () => {
+        appState.app_notes = await invoke("remove_app_note", { appName, index: idx });
+        renderAppNotes();
+      });
+      wrap.appendChild(row);
+    });
+  }
+}
+
+function renderRoutines() {
+  const wrap = $("routines-list");
+  wrap.innerHTML = "";
+  if (!appState.routines.length) {
+    wrap.innerHTML = `<div class="muted small">No saved routines yet.</div>`;
+    return;
+  }
+  for (const r of appState.routines) {
+    const card = document.createElement("div");
+    card.className = "card-box";
+    card.innerHTML = `
+      <div class="row gap">
+        <strong class="grow">${escHtml(r.name)}</strong>
+        ${r.app ? `<span class="pill">${escHtml(r.app)}</span>` : ""}
+        <button class="btn primary small" data-run>Run</button>
+        <button class="btn ghost small" data-del>✕</button>
+      </div>
+    `;
+    card.querySelector("[data-run]").addEventListener("click", () => {
+      switchTab("popover");
+      dispatchRequest(`run ${r.name}`, true, false);
+    });
+    card.querySelector("[data-del]").addEventListener("click", async () => {
+      appState.routines = await invoke("delete_routine", { name: r.name });
+      renderRoutines();
+    });
+    wrap.appendChild(card);
+  }
+}
+
+function renderHistory() {
+  const wrap = $("history-list");
+  wrap.innerHTML = "";
+  if (!appState.history.length) {
+    wrap.innerHTML = `<div class="muted small">No tasks recorded yet.</div>`;
+    return;
+  }
+  for (const h of appState.history.slice(0, 50)) {
+    const card = document.createElement("div");
+    card.className = "card-box";
+    const when = new Date(h.started_ms).toLocaleTimeString();
+    card.innerHTML = `
+      <div class="row gap">
+        <strong class="grow">${escHtml(h.title || "(untitled)")}</strong>
+        <span class="pill">${escHtml(h.state)}</span>
+        <button class="btn ghost small" data-replay title="Replay task">↻</button>
+      </div>
+      <div class="muted small">${escHtml(h.mode)} · ${escHtml(when)} · ${(h.steps || []).length} steps</div>
+    `;
+    card.querySelector("[data-replay]").addEventListener("click", () => {
+      switchTab("popover");
+      dispatchRequest(h.title, false, true);
+    });
+    wrap.appendChild(card);
+  }
+}
+
+function renderSteps() {
+  const wrap = $("steps-list");
+  wrap.innerHTML = "";
+  for (const s of appState.stepsById.values()) {
+    const el = document.createElement("div");
+    el.className = `step-item ${s.ok === true ? "ok" : s.ok === false ? "err" : ""}`;
+    const clocks = s.clock
+      ? `see ${ms(s.clock.obs)} · think ${ms(s.clock.inf)} · act ${ms(s.clock.disp)} · fb ${ms(s.clock.fb)}`
+      : s.via || "running...";
+    el.innerHTML = `
+      <div class="step-line">${escHtml(s.line || s.cmd_id)}</div>
+      <div class="step-meta"><span>${escHtml(s.error || clocks)}</span><span>${s.ok === true ? "✓" : s.ok === false ? "✕" : "…"}</span></div>
+    `;
+    wrap.appendChild(el);
+  }
+}
+
+function ms(v) {
+  return typeof v === "number" ? `${Math.round(v)}ms` : "–";
+}
+
+async function refreshRunningApps() {
+  const apps = await invoke("list_running_apps");
+  const sel = $("sel-target-app");
+  sel.innerHTML = "";
+  if (!apps.length) {
+    sel.innerHTML = `<option value="">No visible windows found</option>`;
+    return;
+  }
+  for (const a of apps) {
+    const opt = document.createElement("option");
+    opt.value = a.exe;
+    opt.textContent = `${a.display_name} (${a.exe}.exe)`;
+    if (appState.settings?.target_app?.toLowerCase() === a.exe.toLowerCase()) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  if (!appState.settings.target_app && apps.length) {
+    appState.settings.target_app = apps[0].exe;
+  }
+}
+
+function applySettingsToUI() {
+  const s = appState.settings;
+  document.querySelectorAll("#mode-switch .seg").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === s.mode);
+  });
+  $("demo-banner").classList.toggle("hidden", s.provider !== "Demo");
+  $("chk-private").checked = !!s.private_mode;
+  $("private-picker").classList.toggle("hidden", !s.private_mode);
+
+  renderProviders($("set-provider"), s.provider);
+  $("set-model").value = s.model || "";
+  $("set-speak").checked = !!s.speak_replies;
+  $("set-stt-mode").value = s.stt_mode || "cloud";
+  $("set-stt-lang").value = s.stt_language || "";
+  $("set-confirm-risky").checked = !!s.confirm_risky;
+  $("set-drive-consent").checked = !!s.drive_consent;
+  $("set-app-notes-en").checked = !!s.app_notes_enabled;
+  $("set-autostart").checked = !!s.auto_start_brain;
+  $("set-brain-url").value = s.brain_url || "";
+  $("set-live-provider").value = s.live_provider || "";
+  $("set-live-duplex").checked = !!s.live_duplex;
+  $("brain-log-path").textContent = `Brain log: ${appState.brain_log_path}`;
+  renderKeysList();
+  renderAppNotes();
+  renderRoutines();
+  renderHistory();
+}
+
+// ------------------------------------------------------------------ Onboarding
+function showOnboarding(show) {
+  $("onboarding-view").classList.toggle("hidden", !show);
+  $("main-tabs").classList.toggle("hidden", show);
+  if (show) {
+    ["popover", "routines", "history", "settings"].forEach((t) => $(`tab-${t}`).classList.add("hidden"));
+    setOnbStep(1);
+    invoke("run_doctor_check").then((d) => {
+      $("doctor-box").innerHTML = `
+        <div><strong>Python brain:</strong> <code>${escHtml(d.python_path)}</code></div>
+        <div><strong>Loopback brain:</strong> ${d.brain_reachable ? "Running ✓" : "Will auto-start on launch"}</div>
+      `;
+    });
+    renderProviders($("onb-provider"), appState.settings.provider);
+    syncOnbProviderFields();
+  } else {
+    switchTab("popover");
+  }
+}
+
+function setOnbStep(n) {
+  [1, 2, 3].forEach((i) => {
+    $(`onb-step-${i}`).classList.toggle("hidden", i !== n);
+    $(`sdot-${i}`).classList.toggle("active", i <= n);
+  });
+}
+
+function syncOnbProviderFields() {
+  const p = providerMeta($("onb-provider").value);
+  $("onb-model").value = p.default_model;
+  $("onb-key-wrap").classList.toggle("hidden", !p.key_account);
+  if (p.key_account) {
+    $("onb-key-label").textContent = `${p.name} API Key (${p.key_account})`;
+    $("onb-key-hint").textContent = p.key_hint;
+  }
+}
+
+async function refreshStateFromBackend() {
+  const init = await invoke("get_initial_state");
+  appState.settings = init.settings;
+  appState.providers = init.providers;
+  appState.keys_saved = init.keys_saved;
+  appState.app_notes = init.app_notes;
+  appState.routines = init.routines;
+  appState.history = init.history;
+  appState.brain_log_path = init.brain_log_path;
+  applySettingsToUI();
+}
+
+// ------------------------------------------------------------------ Event Listeners & Bootstrap
+async function boot() {
+  await refreshStateFromBackend();
+  await refreshRunningApps();
+
+  // Tabs
+  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  $("link-pick-model").addEventListener("click", (e) => { e.preventDefault(); switchTab("settings"); });
+
+  // Onboarding
+  $("onb-provider").addEventListener("change", syncOnbProviderFields);
+  $("onb-next-1").addEventListener("click", () => setOnbStep(2));
+  $("onb-back-2").addEventListener("click", () => setOnbStep(1));
+  $("onb-next-2").addEventListener("click", async () => {
+    const pName = $("onb-provider").value;
+    const p = providerMeta(pName);
+    appState.settings.provider = pName;
+    appState.settings.model = $("onb-model").value.trim() || p.default_model;
+    await invoke("save_settings", { newSettings: appState.settings, restartBrain: false });
+    const keyVal = $("onb-key-input").value.trim();
+    if (p.key_account && keyVal) {
+      appState.keys_saved = await invoke("save_api_key", { account: p.key_account, secret: keyVal });
+    }
+    setOnbStep(3);
+  });
+  $("onb-back-3").addEventListener("click", () => setOnbStep(2));
+  $("onb-finish").addEventListener("click", async () => {
+    appState.settings.onboarding_done = true;
+    await invoke("save_settings", { newSettings: appState.settings, restartBrain: false });
+    showOnboarding(false);
+    applySettingsToUI();
+    try {
+      const note = await invoke("connect_session");
+      appendLog(note);
+      setTimeout(() => invoke("send_request", { text: "hi", routineOnly: false, replay: false }), 600);
+    } catch (e) {
+      appendLog(`Connect error: ${e}`);
+    }
+  });
+  $("btn-reopen-onb").addEventListener("click", () => showOnboarding(true));
+
+  // Mode switcher (with Drive Consent Modal)
+  document.querySelectorAll("#mode-switch .seg").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const targetMode = btn.dataset.mode;
+      if (targetMode === "drive" && !appState.settings.drive_consent) {
+        $("drive-modal").classList.remove("hidden");
+        return;
+      }
+      appState.settings.mode = targetMode;
+      applySettingsToUI();
+      await invoke("save_settings", { newSettings: appState.settings, restartBrain: false });
+      invoke("connect_session").catch((e) => appendLog(`Reconnect: ${e}`));
+    });
+  });
+
+  $("btn-drive-cancel").addEventListener("click", () => $("drive-modal").classList.add("hidden"));
+  $("btn-drive-accept").addEventListener("click", async () => {
+    $("drive-modal").classList.add("hidden");
+    appState.settings.drive_consent = true;
+    appState.settings.mode = "drive";
+    applySettingsToUI();
+    await invoke("save_settings", { newSettings: appState.settings, restartBrain: false });
+    invoke("connect_session").catch((e) => appendLog(`Reconnect: ${e}`));
+  });
+
+  // Private mode toggle
+  $("chk-private").addEventListener("change", async () => {
+    appState.settings.private_mode = $("chk-private").checked;
+    if (appState.settings.private_mode) await refreshRunningApps();
+    appState.settings.target_app = $("sel-target-app").value || null;
+    applySettingsToUI();
+    await invoke("save_settings", { newSettings: appState.settings, restartBrain: false });
+    invoke("connect_session").catch((e) => appendLog(`Reconnect: ${e}`));
+  });
+  $("sel-target-app").addEventListener("change", async () => {
+    appState.settings.target_app = $("sel-target-app").value || null;
+    await invoke("save_settings", { newSettings: appState.settings, restartBrain: false });
+    invoke("connect_session").catch(() => {});
+  });
+  $("btn-refresh-apps").addEventListener("click", refreshRunningApps);
+
+  // Ask form, PTT, Stop, Clear, Live, Reconnect
+  $("ask-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = $("ask-input").value.trim();
+    if (!text) return;
+    $("ask-input").value = "";
+    await dispatchRequest(text, false, false);
+  });
+  $("ask-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      $("ask-form").requestSubmit();
+    }
+  });
+  $("btn-ptt").addEventListener("mousedown", startMic);
+  $("btn-ptt").addEventListener("mouseup", () => stopMic(true));
+  $("btn-ptt").addEventListener("mouseleave", () => { if (isRecording) stopMic(true); });
+  $("btn-stop").addEventListener("click", () => {
+    window.speechSynthesis?.cancel();
+    stopVoiceOut();
+    invoke("stop_session");
+    $("btn-stop").classList.add("hidden");
+  });
+  $("btn-clear-draw").addEventListener("click", () => invoke("clear_drawings"));
+  $("btn-reconnect").addEventListener("click", () => {
+    invoke("connect_session").then(appendLog).catch((e) => appendLog(`Connect failed: ${e}`));
+  });
+  $("btn-live").addEventListener("click", async () => {
+    const nextOn = !appState.liveOn;
+    try {
+      if (nextOn && !appState.connected) {
+        const note = await invoke("connect_session");
+        appendLog(note);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      appState.liveOn = nextOn;
+      $("btn-live").classList.toggle("live-on", appState.liveOn);
+      await invoke("set_live_mode", { on: appState.liveOn });
+      if (appState.liveOn) startMic();
+      else {
+        stopMic(false);
+        stopVoiceOut();
+      }
+    } catch (e) {
+      appState.liveOn = false;
+      $("btn-live").classList.remove("live-on");
+      appendLog(`Live error: ${e}`);
+    }
+  });
+
+  // Routine candidate banner
+  $("btn-routine-dismiss").addEventListener("click", () => {
+    appState.pendingRoutine = null;
+    $("routine-banner").classList.add("hidden");
+  });
+  $("btn-routine-save").addEventListener("click", async () => {
+    if (!appState.pendingRoutine) return;
+    const { title, plan } = appState.pendingRoutine;
+    appState.routines = await invoke("save_routine", {
+      routine: { name: title.slice(0, 60), app: appState.settings.target_app || null, plan },
+    });
+    appState.pendingRoutine = null;
+    $("routine-banner").classList.add("hidden");
+    renderRoutines();
+    appendLog(`Saved routine "${title.slice(0, 60)}".`);
+  });
+
+  // Confirmation banner
+  $("btn-confirm-approve").addEventListener("click", () => finishConfirm(true));
+  $("btn-confirm-deny").addEventListener("click", () => finishConfirm(false));
+
+  // Settings save
+  $("set-provider").addEventListener("change", () => {
+    const p = providerMeta($("set-provider").value);
+    $("set-model").value = p.default_model;
+  });
+  $("btn-save-settings").addEventListener("click", async () => {
+    appState.settings.provider = $("set-provider").value;
+    appState.settings.model = $("set-model").value.trim();
+    appState.settings.speak_replies = $("set-speak").checked;
+    appState.settings.stt_mode = $("set-stt-mode").value;
+    appState.settings.stt_language = $("set-stt-lang").value.trim();
+    appState.settings.confirm_risky = $("set-confirm-risky").checked;
+    appState.settings.drive_consent = $("set-drive-consent").checked;
+    appState.settings.app_notes_enabled = $("set-app-notes-en").checked;
+    appState.settings.auto_start_brain = $("set-autostart").checked;
+    appState.settings.brain_url = $("set-brain-url").value.trim();
+    appState.settings.live_provider = $("set-live-provider").value.trim();
+    appState.settings.live_duplex = $("set-live-duplex").checked;
+    try {
+      const msg = await invoke("save_settings", { newSettings: appState.settings, restartBrain: true });
+      applySettingsToUI();
+      appendLog(msg);
+      switchTab("popover");
+    } catch (e) {
+      appendLog(`Save/restart failed: ${e}`);
+    }
+  });
+
+  // Per-app notes
+  $("btn-add-note").addEventListener("click", async () => {
+    const appName = $("note-app").value.trim();
+    const note = $("note-text").value.trim();
+    if (!appName || !note) return;
+    try {
+      appState.app_notes = await invoke("save_app_note", { appName, note });
+      $("note-text").value = "";
+      renderAppNotes();
+    } catch (e) {
+      appendLog(e);
+    }
+  });
+
+  // Routines
+  $("routine-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("routine-name").value.trim();
+    const app = $("routine-app").value.trim() || null;
+    if (!name) return;
+    appState.routines = await invoke("save_routine", {
+      routine: { name, app, plan: { app: app || "", steps: [] } },
+    });
+    $("routine-name").value = "";
+    renderRoutines();
+  });
+
+  // History clear
+  $("btn-clear-history").addEventListener("click", async () => {
+    appState.history = [];
+    await invoke("persist_history", { entries: [] });
+    renderHistory();
+  });
+
+  // Tauri Backend Events
+  await listen("ff:status", ({ payload }) => {
+    appState.connected = payload.state === "connected";
+    const dot = $("conn-dot");
+    dot.className = `dot ${payload.state || ""}`;
+    $("status-msg").textContent = payload.provider || payload.message || payload.state;
+    if (payload.state === "error") appendLog(payload.message);
+  });
+  await listen("ff:label", ({ payload }) => {
+    const active = ["Thinking", "Working", "Waiting", "Listening"].includes(payload.label);
+    setActivity(payload.label, active);
+    if (payload.detail) appendLog(payload.detail);
+    if (payload.label === "Paused") $("btn-stop").classList.add("hidden");
+  });
+  await listen("ff:say", ({ payload }) => {
+    $("say-box").textContent = payload.text;
+    $("say-box").classList.remove("hidden");
+    speakText(payload.text);
+  });
+  await listen("ff:task", ({ payload }) => {
+    $("task-title").textContent = `${payload.title} (${payload.state})`;
+    const active = payload.state === "active" || payload.state === "queued";
+    $("btn-stop").classList.toggle("hidden", !active);
+    if (payload.state === "done" && payload.routine) {
+      appState.pendingRoutine = { title: payload.title || "Routine", plan: payload.routine };
+      $("routine-candidate-msg").textContent = `Save "${(payload.title || "task").slice(0, 40)}" as a routine?`;
+      $("routine-banner").classList.remove("hidden");
+    }
+    if (payload.state === "done" || payload.state === "stopped") {
+      appState.history.unshift({
+        id: String(payload.task_id),
+        title: payload.title,
+        state: payload.state,
+        mode: appState.settings.mode,
+        started_ms: appState.taskStartedMs || Date.now(),
+        ended_ms: Date.now(),
+        steps: Array.from(appState.stepsById.values()),
+      });
+      invoke("persist_history", { entries: appState.history.slice(0, 200) }).catch(() => {});
+      renderHistory();
+    }
+  });
+  await listen("ff:step_queued", ({ payload }) => {
+    appState.stepsById.set(payload.cmd_id, { cmd_id: payload.cmd_id, line: payload.line, ok: null });
+    renderSteps();
+  });
+  await listen("ff:step", ({ payload }) => {
+    const cur = appState.stepsById.get(payload.cmd_id) || { cmd_id: payload.cmd_id };
+    cur.ok = payload.ok;
+    cur.error = payload.error;
+    cur.via = payload.observed?.via;
+    appState.stepsById.set(payload.cmd_id, cur);
+    renderSteps();
+  });
+  await listen("ff:clock", ({ payload }) => {
+    const cur = appState.stepsById.get(payload.cmd_id);
+    if (cur) {
+      cur.clock = payload;
+      renderSteps();
+    }
+  });
+  await listen("ff:confirm", ({ payload }) => {
+    appState.confirmId = payload.confirm_id;
+    $("confirm-summary").textContent = payload.summary;
+    $("confirm-banner").classList.remove("hidden");
+    let left = Math.ceil(payload.countdown_s || 15);
+    $("confirm-timer").textContent = `${left}s`;
+    if (appState.confirmTimer) clearInterval(appState.confirmTimer);
+    appState.confirmTimer = setInterval(() => {
+      left -= 1;
+      $("confirm-timer").textContent = `${Math.max(0, left)}s`;
+      if (left <= 0) finishConfirm(false);
+    }, 1000);
+  });
+  await listen("ff:ptt", ({ payload }) => {
+    if (payload.active) startMic();
+    else stopMic(true);
+  });
+  await listen("ff:voice_out", ({ payload }) => playVoiceOutPcm(payload?.pcm));
+  await listen("ff:live", ({ payload }) => {
+    if (!payload) return;
+    if (payload.type === "state" && payload.data) {
+      appState.liveOn = !!payload.data.on;
+      $("btn-live").classList.toggle("live-on", appState.liveOn);
+      if (payload.data.error) appendLog(`Live error: ${payload.data.error}`);
+      if (!appState.liveOn && isRecording) stopMic(false);
+    } else if (payload.type === "transcript" && payload.data?.text) {
+      $("say-box").textContent = `${payload.data.role === "user" ? "You" : "Freefall"}: ${payload.data.text}`;
+      $("say-box").classList.remove("hidden");
+    } else if (payload.type === "activity" && payload.data) {
+      if (payload.data.interrupted) stopVoiceOut();
+      setActivity(payload.data.active ? (payload.data.who === "user" ? "Listening" : "Speaking") : "Idle", !!payload.data.active);
+    }
+  });
+  await listen("ff:log", ({ payload }) => appendLog(payload.text));
+
+  if (!appState.settings.onboarding_done) {
+    showOnboarding(true);
+  } else {
+    invoke("connect_session").then(appendLog).catch((e) => appendLog(`Startup: ${e}`));
+  }
+}
+
+async function dispatchRequest(text, routineOnly = false, replay = false) {
+  if (!text || !text.trim()) return;
+  appState.stepsById.clear();
+  appState.taskStartedMs = Date.now();
+  renderSteps();
+  $("say-box").classList.add("hidden");
+  $("btn-stop").classList.remove("hidden");
+  try {
+    if (!appState.connected) {
+      const note = await invoke("connect_session");
+      appendLog(note);
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    await invoke("send_request", { text, routineOnly, replay });
+  } catch (err) {
+    appendLog(String(err));
+  }
+}
+
+function finishConfirm(approved) {
+  if (appState.confirmTimer) { clearInterval(appState.confirmTimer); appState.confirmTimer = null; }
+  $("confirm-banner").classList.add("hidden");
+  if (appState.confirmId) {
+    invoke("reply_confirm", { confirmId: appState.confirmId, approved }).catch(() => {});
+    appState.confirmId = null;
+  }
+}
+
+boot();

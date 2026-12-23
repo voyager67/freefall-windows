@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Freefall</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="conn-dot"></span>
+        <span class="title">Freefall</span>
+        <span class="pill" id="activity-pill">Idle</span>
+      </div>
+      <div class="top-actions">
+        <button id="btn-live" class="chip" title="Toggle Live voice + screen session">Live</button>
+        <button id="btn-clear-draw" class="icon-btn" title="Clear drawings (Esc)">🧹</button>
+        <button id="btn-reconnect" class="icon-btn" title="Reconnect brain">↻</button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" id="main-tabs">
+      <button class="tab active" data-tab="popover">Ask</button>
+      <button class="tab" data-tab="routines">Routines</button>
+      <button class="tab" data-tab="history">History</button>
+      <button class="tab" data-tab="settings">Settings</button>
+    </nav>
+
+    <!-- 3-Step Onboarding Overlay -->
+    <section id="onboarding-view" class="panel hidden">
+      <div class="step-dots">
+        <span class="sdot active" id="sdot-1"></span>
+        <span class="sdot" id="sdot-2"></span>
+        <span class="sdot" id="sdot-3"></span>
+      </div>
+
+      <div id="onb-step-1" class="onb-step">
+        <h2>Welcome to Freefall for Windows</h2>
+        <p class="muted">Talk, it clicks. Freefall watches your screen, plans commands with any model, and checks every risky action in code before acting.</p>
+        <div class="card-box" id="doctor-box">Checking Python brain &amp; Windows environment...</div>
+        <div class="notice">
+          <strong>Safety built in:</strong> Press <kbd>Esc</kbd> twice anytime to stop everything. Windows draws a yellow border while capturing. Note: <kbd>Esc</kbd> twice cannot intercept elevated (Administrator) windows.
+        </div>
+        <button class="btn primary full" id="onb-next-1">Continue →</button>
+      </div>
+
+      <div id="onb-step-2" class="onb-step hidden">
+        <h2>Pick a Model</h2>
+        <p class="muted">Your API key is stored in <strong>Windows Credential Manager</strong> and injected only into the local brain process.</p>
+        <label class="field">
+          <span>Provider</span>
+          <select id="onb-provider"></select>
+        </label>
+        <label class="field">
+          <span>Model</span>
+          <input id="onb-model" type="text" placeholder="Model ID" />
+        </label>
+        <div id="onb-key-wrap" class="field hidden">
+          <span id="onb-key-label">API Key</span>
+          <input id="onb-key-input" type="password" placeholder="Paste API key (optional for Demo/Local)" />
+          <small class="muted" id="onb-key-hint"></small>
+        </div>
+        <div class="row gap">
+          <button class="btn ghost" id="onb-back-2">← Back</button>
+          <button class="btn primary grow" id="onb-next-2">Save &amp; Continue →</button>
+        </div>
+      </div>
+
+      <div id="onb-step-3" class="onb-step hidden">
+        <h2>Try a Safe Dry Run</h2>
+        <p class="muted">Freefall starts in <strong>Dry-run</strong> mode: it plans steps and flies the orange companion to the target without clicking anything.</p>
+        <div class="card-box">
+          <div class="muted">Push-to-talk shortcut: <kbd id="onb-shortcut">Ctrl+Space</kbd></div>
+          <div class="muted" style="margin-top:6px;">Or type a command in the popover, like <code>scroll down</code> or <code>hi</code>.</div>
+        </div>
+        <div class="row gap">
+          <button class="btn ghost" id="onb-back-3">← Back</button>
+          <button class="btn primary grow" id="onb-finish">Launch Freefall &amp; Run Dry-Run</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Risky Action Confirmation Banner -->
+    <div id="confirm-banner" class="confirm-banner hidden">
+      <div class="confirm-head">
+        <strong>Confirm Action</strong>
+        <span id="confirm-timer" class="pill warn">15s</span>
+      </div>
+      <p id="confirm-summary"></p>
+      <div class="row gap">
+        <button id="btn-confirm-deny" class="btn danger grow">Deny</button>
+        <button id="btn-confirm-approve" class="btn primary grow">Approve</button>
+      </div>
+    </div>
+
+    <!-- Main Ask Popover Tab -->
+    <section id="tab-popover" class="panel">
+      <div id="demo-banner" class="notice hidden">
+        <strong>Demo mode active:</strong> Scripted dry-run only. <a href="#" id="link-pick-model">Pick a real model</a> in Settings to act on real apps.
+      </div>
+
+      <!-- Mode Switcher -->
+      <div class="segmented" id="mode-switch">
+        <button data-mode="dry-run" class="seg active" title="Plans steps, posts nothing">Dry-run</button>
+        <button data-mode="background" class="seg" title="Acts inside target app via UI Automation without moving your mouse">Background</button>
+        <button data-mode="drive" class="seg" title="Uses real mouse and keyboard (requires consent)">Drive</button>
+        <button data-mode="guide" class="seg" title="Explains, points and draws; never acts">Guide</button>
+      </div>
+
+      <!-- Capture Scope (Full Screen vs Private Mode) -->
+      <div class="scope-row">
+        <label class="toggle-inline">
+          <input type="checkbox" id="chk-private" />
+          <span>Private mode (one app)</span>
+        </label>
+        <div id="private-picker" class="row gap hidden">
+          <select id="sel-target-app" class="grow"></select>
+          <button id="btn-refresh-apps" class="icon-btn" title="Refresh running Windows apps">↻</button>
+        </div>
+      </div>
+
+      <!-- Ask Input + Push-to-Talk -->
+      <form id="ask-form" class="ask-box">
+        <textarea id="ask-input" rows="2" placeholder="Ask Freefall to do something, or hold Ctrl+Space to talk..."></textarea>
+        <div class="ask-actions">
+          <button type="button" id="btn-ptt" class="btn ghost" title="Hold to talk (or press Ctrl+Space anywhere)">🎤 Hold to Talk</button>
+          <button type="button" id="btn-stop" class="btn danger hidden">Stop (Esc ×2)</button>
+          <button type="submit" id="btn-send" class="btn primary">Run</button>
+        </div>
+      </form>
+
+      <!-- Active Task & Streaming Steps -->
+      <div class="feed-header">
+        <span id="task-title" class="muted">Ready</span>
+        <span id="status-msg" class="muted small"></span>
+      </div>
+      <div id="routine-banner" class="notice hidden">
+        <div class="row gap">
+          <span class="grow" id="routine-candidate-msg">Save this task as a reusable routine?</span>
+          <button id="btn-routine-dismiss" class="btn ghost small">Dismiss</button>
+          <button id="btn-routine-save" class="btn primary small">Save</button>
+        </div>
+      </div>
+      <div id="say-box" class="say-box hidden"></div>
+      <div id="steps-list" class="steps-list"></div>
+      <div id="log-box" class="log-box"></div>
+    </section>
+
+    <!-- Routines Tab -->
+    <section id="tab-routines" class="panel hidden">
+      <div class="section-head">
+        <h3>Saved Routines</h3>
+        <span class="muted small">Re-run multi-step plans in Private mode</span>
+      </div>
+      <div id="routines-list" class="list-stack"></div>
+      <form id="routine-form" class="card-box">
+        <div class="muted small">Quick-add routine</div>
+        <input id="routine-name" type="text" placeholder="Routine name (e.g. Check Inbox)" required />
+        <input id="routine-app" type="text" placeholder="Target app exe (optional, e.g. notepad)" />
+        <button type="submit" class="btn primary full" style="margin-top:6px;">Save Routine</button>
+      </form>
+    </section>
+
+    <!-- History Tab -->
+    <section id="tab-history" class="panel hidden">
+      <div class="section-head">
+        <h3>Task History</h3>
+        <button id="btn-clear-history" class="btn ghost small">Clear</button>
+      </div>
+      <div id="history-list" class="list-stack"></div>
+    </section>
+
+    <!-- Settings Tab -->
+    <section id="tab-settings" class="panel hidden">
+      <h3>Models &amp; API Keys</h3>
+      <label class="field">
+        <span>Provider</span>
+        <select id="set-provider"></select>
+      </label>
+      <label class="field">
+        <span>Model</span>
+        <input id="set-model" type="text" />
+      </label>
+      <div class="card-box">
+        <div class="muted small" style="margin-bottom:6px;">Windows Credential Manager Keys (saved securely, never in plaintext)</div>
+        <div id="keys-list" class="list-stack"></div>
+      </div>
+
+      <h3>Voice &amp; Speech</h3>
+      <label class="toggle-inline">
+        <input type="checkbox" id="set-speak" />
+        <span>Speak replies aloud (Windows TTS, offline)</span>
+      </label>
+      <label class="field">
+        <span>Speech-to-Text</span>
+        <select id="set-stt-mode">
+          <option value="cloud">Cloud STT (OpenAI / Gemini)</option>
+          <option value="whisper-local">Voice stays on this PC (whisper.cpp on 127.0.0.1)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>STT Language (ISO 639-1, blank = auto)</span>
+        <input id="set-stt-lang" type="text" placeholder="e.g. en, hi, es, fr" />
+      </label>
+
+      <h3>Safety &amp; Privacy</h3>
+      <label class="toggle-inline">
+        <input type="checkbox" id="set-confirm-risky" />
+        <span>Ask before sending, deleting, paying, or passwords</span>
+      </label>
+      <label class="toggle-inline">
+        <input type="checkbox" id="set-drive-consent" />
+        <span>Allow Drive mode (real mouse &amp; keyboard control)</span>
+      </label>
+      <label class="toggle-inline">
+        <input type="checkbox" id="set-app-notes-en" />
+        <span>Send per-app notes when target app is active</span>
+      </label>
+
+      <div class="card-box">
+        <div class="muted small">Per-App Notes (~/.freefall/app-notes.json)</div>
+        <div id="notes-list" class="list-stack" style="margin:6px 0;"></div>
+        <div class="row gap">
+          <input id="note-app" type="text" placeholder="App (e.g. Outlook)" style="width:38%;" />
+          <input id="note-text" type="text" placeholder="Instruction for this app..." class="grow" />
+          <button id="btn-add-note" class="btn ghost">Add</button>
+        </div>
+      </div>
+
+      <h3>Brain</h3>
+      <label class="toggle-inline">
+        <input type="checkbox" id="set-autostart" />
+        <span>Start &amp; manage local Python brain automatically</span>
+      </label>
+      <label class="field">
+        <span>Brain WebSocket URL</span>
+        <input id="set-brain-url" type="text" />
+      </label>
+      <label class="field">
+        <span>Live Provider</span>
+        <input id="set-live-provider" type="text" />
+      </label>
+      <label class="toggle-inline">
+        <input type="checkbox" id="set-live-duplex" />
+        <span>Full-duplex Live voice (v0.3 beta — speak &amp; interrupt simultaneously)</span>
+      </label>
+      <div class="muted small" id="brain-log-path"></div>
+      <div class="row gap" style="margin-top:8px;">
+        <button id="btn-save-settings" class="btn primary grow">Save &amp; Restart Brain</button>
+        <button id="btn-reopen-onb" class="btn ghost">Onboarding</button>
+      </div>
+    </section>
+
+    <!-- Drive Mode Consent Modal -->
+    <div id="drive-modal" class="modal hidden">
+      <div class="modal-card">
+        <h3>Enable Drive Mode?</h3>
+        <p class="muted">Drive mode lets Freefall move your real mouse pointer and press keys on Windows using <code>SendInput</code>.</p>
+        <ul class="muted small">
+          <li>Move your mouse or press any key to take over immediately.</li>
+          <li>Press <kbd>Esc</kbd> twice anytime to stop everything and release held keys.</li>
+          <li>Risky actions (send, delete, pay, passwords) still require confirmation.</li>
+        </ul>
+        <div class="row gap">
+          <button id="btn-drive-cancel" class="btn ghost grow">Stay in Background</button>
+          <button id="btn-drive-accept" class="btn primary grow">I Understand, Enable Drive</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

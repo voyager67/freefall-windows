@@ -1,0 +1,102 @@
+//! Running application discovery (for Private mode app picker) and safe app
+//! launching (for `open "App"` commands on Windows).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::PCWSTR;
+
+use super::probe;
+
+#[derive(Debug, Clone)]
+pub struct RunningApp {
+    /// Executable stem without `.exe` (e.g. `"notepad"`, `"chrome"`).
+    pub exe: String,
+    /// Human-readable display label (e.g. `"Notepad"`).
+    pub display_name: String,
+    /// Process ID of the topmost visible window.
+    pub pid: u32,
+}
+
+/// List visible, non-cloaked top-level applications currently open on Windows,
+/// deduplicated by executable name and sorted alphabetically.
+pub fn list_running_apps() -> Vec<RunningApp> {
+    let mut by_exe: BTreeMap<String, RunningApp> = BTreeMap::new();
+    for (_hwnd, info) in probe::windows() {
+        let pid = info.owner.pid;
+        let Some(path) = probe::image_path(pid) else {
+            continue;
+        };
+        let stem = Path::new(&path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .trim();
+        if stem.is_empty() {
+            continue;
+        }
+        let key = stem.to_lowercase();
+        if matches!(
+            key.as_str(),
+            "explorer"
+                | "textinputhost"
+                | "applicationframehost"
+                | "shellexperiencehost"
+                | "searchhost"
+                | "freefall-desktop"
+        ) {
+            continue;
+        }
+        by_exe.entry(key).or_insert_with(|| {
+            let mut chars = stem.chars();
+            let display_name = match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => stem.to_string(),
+            };
+            RunningApp {
+                exe: stem.to_string(),
+                display_name,
+                pid,
+            }
+        });
+    }
+    by_exe.into_values().collect()
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Launch or focus an application or folder by name using `ShellExecuteW`
+/// (with `open` verb, never invoking a shell command interpreter).
+pub fn launch_app(name: &str) -> Result<(), String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("empty app name".into());
+    }
+    if trimmed.contains('&') || trimmed.contains('|') || trimmed.contains(';') || trimmed.contains('\n') {
+        return Err("bad_command: invalid characters in open target".into());
+    }
+    let verb = to_wide("open");
+    let target = to_wide(trimmed);
+    // SAFETY: `verb` and `target` are NUL-terminated wide strings.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(target.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result.0 as isize) <= 32 {
+        return Err(format!(
+            "could not open {trimmed:?} (ShellExecute code {})",
+            result.0 as isize
+        ));
+    }
+    Ok(())
+}

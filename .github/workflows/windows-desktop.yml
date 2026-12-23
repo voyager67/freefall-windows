@@ -1,0 +1,105 @@
+name: Windows Desktop Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: C:\ft
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Ensure Rust MSVC toolchain
+        shell: pwsh
+        run: |
+          rustup update stable
+          rustup default stable-x86_64-pc-windows-msvc
+          rustc --version
+          cargo --version
+
+      - name: Install Python brain & run pytest
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+          pytest -q
+
+      - name: Run Rust protocol, core & Windows unit tests
+        shell: pwsh
+        run: |
+          Push-Location clients
+          cargo test -p freefall-protocol -p freefall-client-core -p freefall-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Build freefall-windows CLI (release)
+        shell: pwsh
+        run: |
+          Push-Location clients
+          cargo build --release -p freefall-windows --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Build Freefall Desktop App (Tauri v2 release)
+        shell: pwsh
+        run: |
+          Push-Location clients\windows-app\src-tauri
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Stage Windows binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item -Force C:\ft\release\freefall-desktop.exe dist\freefall-desktop.exe
+          Copy-Item -Force C:\ft\release\freefall-windows.exe dist\freefall-windows.exe
+          Compress-Archive -Force -Path dist\freefall-desktop.exe, dist\freefall-windows.exe, WINDOWS_HANDOFF_CHECKLIST.md -DestinationPath dist\freefall-windows-x64.zip
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: freefall-windows-x64
+          path: |
+            dist/freefall-desktop.exe
+            dist/freefall-windows.exe
+            dist/freefall-windows-x64.zip
+
+  release:
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: freefall-windows-x64
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/freefall-windows-x64.zip dist/freefall-desktop.exe dist/freefall-windows.exe --generate-notes

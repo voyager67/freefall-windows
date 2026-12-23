@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capability for Freefall Windows Desktop popover and overlay windows","local":true,"windows":["popover","overlay"],"permissions":["core:default","core:window:allow-show","core:window:allow-hide","core:window:allow-set-focus","core:window:allow-set-ignore-cursor-events","core:event:default","global-shortcut:default"]}}
