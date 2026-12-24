@@ -38,6 +38,9 @@ jobs:
         with:
           # Publish the actual static website, stored in docs/
           path: './docs'
+      # Allow the uploaded artifact to become visible to the Actions artifact API.
+      - name: Wait for artifact metadata
+        run: sleep 10
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
