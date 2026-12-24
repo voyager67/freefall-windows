@@ -1,0 +1,1664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Freefall for Windows — Native Hands-Free Voice + Screen AI Agent</title>
+  <meta name="description" content="Open-source (MIT) native Windows 10 & 11 voice and screen AI desktop agent built with Rust, Tauri v2, and Win32 APIs. Works with local Ollama, Gemini, OpenAI, Claude, DeepSeek, and OpenRouter." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F7F5F0;
+      --surface: #FFFFFF;
+      --surface-subtle: #F1EFE9;
+      --border: #E4E0D8;
+      --border-strong: #D1CBC0;
+      --ink: #171614;
+      --ink-secondary: #57534E;
+      --ink-muted: #78716C;
+      --accent: #C84B16;
+      --accent-hover: #A93B0E;
+      --accent-soft: #FDF1EB;
+      --green: #1D6F42;
+      --green-soft: #EAF5EE;
+      --blue: #1E5FA8;
+      --blue-soft: #EDF4FC;
+      --radius: 10px;
+      --radius-sm: 6px;
+      --shadow-sm: 0 1px 2px rgba(23, 22, 20, 0.04);
+      --shadow-md: 0 8px 24px rgba(23, 22, 20, 0.06);
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; cursor: pointer; }
+    code, pre { font-family: var(--font-mono); }
+
+    .container {
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Header */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(247, 245, 240, 0.92);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 60px;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--ink);
+      color: var(--bg);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .brand-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+    }
+    .nav-links a:hover { color: var(--ink); }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      font-size: 13.5px;
+      font-weight: 500;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+      white-space: nowrap;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary {
+      background: var(--accent);
+      color: #FFFFFF;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-sm);
+    }
+    .btn-secondary:hover { background: var(--surface-subtle); border-color: var(--ink-muted); }
+    .btn-lg {
+      padding: 11px 18px;
+      font-size: 14.5px;
+      border-radius: 8px;
+    }
+    .mobile-menu-btn {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 6px 10px;
+      font-size: 13px;
+      color: var(--ink);
+    }
+    .mobile-drawer {
+      display: none;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      padding: 12px 24px 16px;
+    }
+    .mobile-drawer.open { display: block; }
+    .mobile-drawer a {
+      display: block;
+      padding: 8px 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+      border-bottom: 1px solid var(--border);
+    }
+    .mobile-drawer a:last-child { border-bottom: none; }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 48px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-eyebrow {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin-bottom: 20px;
+    }
+    .eyebrow-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--accent);
+      display: inline-block;
+    }
+    .hero-title {
+      margin: 0 0 18px;
+      font-size: clamp(34px, 5.2vw, 54px);
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      font-weight: 700;
+      max-width: 820px;
+      color: var(--ink);
+    }
+    .hero-sub {
+      margin: 0 0 28px;
+      font-size: clamp(16px, 1.9vw, 18.5px);
+      line-height: 1.55;
+      color: var(--ink-secondary);
+      max-width: 680px;
+    }
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 36px;
+    }
+    .hero-meta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    /* Spec Strip */
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1px;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin-top: 36px;
+      box-shadow: var(--shadow-sm);
+    }
+    .spec-cell {
+      background: var(--surface);
+      padding: 18px 20px;
+    }
+    .spec-value {
+      font-family: var(--font-mono);
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      margin-bottom: 4px;
+    }
+    .spec-label {
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      line-height: 1.4;
+    }
+
+    /* Demo Window */
+    .section {
+      padding: 64px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 28px;
+    }
+    .section-kicker {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .section-title {
+      margin: 0;
+      font-size: clamp(24px, 3.2vw, 32px);
+      line-height: 1.18;
+      letter-spacing: -0.028em;
+      font-weight: 700;
+    }
+    .section-desc {
+      margin: 8px 0 0;
+      color: var(--ink-secondary);
+      max-width: 640px;
+      font-size: 15px;
+    }
+
+    .demo-frame {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: var(--shadow-md);
+    }
+    .demo-chrome {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      gap: 12px;
+    }
+    .win-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--ink-muted);
+      font-size: 11px;
+    }
+    .demo-video-wrap {
+      background: #ECE9E2;
+      position: relative;
+      aspect-ratio: 16 / 9;
+      width: 100%;
+    }
+    .demo-video-wrap video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+      background: #1B1A18;
+    }
+    .demo-caption {
+      padding: 16px 20px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+    }
+    .demo-prompt {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--ink);
+    }
+
+    /* Interactive 3-State Pill */
+    .pill-lab {
+      margin-top: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 24px;
+      align-items: center;
+    }
+    .pill-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .state-btn {
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--ink-secondary);
+      transition: all 0.15s ease;
+    }
+    .state-btn.active {
+      background: var(--ink);
+      color: #FFFFFF;
+      border-color: var(--ink);
+    }
+    .mock-pill {
+      width: 380px;
+      max-width: 100%;
+      height: 72px;
+      border-radius: 16px;
+      background: #FFFFFF;
+      border: 1.5px solid var(--border-strong);
+      box-shadow: 0 6px 20px rgba(23, 22, 20, 0.08);
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .mock-pill.listening {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 4px rgba(30, 95, 168, 0.14), 0 6px 20px rgba(23, 22, 20, 0.08);
+    }
+    .mock-pill.acting {
+      border-color: var(--green);
+      box-shadow: 0 0 0 4px rgba(29, 111, 66, 0.14), 0 6px 20px rgba(23, 22, 20, 0.08);
+    }
+    .pill-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .pill-indicator {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--ink-muted);
+      flex-shrink: 0;
+    }
+    .mock-pill.listening .pill-indicator { background: var(--blue); }
+    .mock-pill.acting .pill-indicator { background: var(--green); }
+    .pill-status-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pill-status-sub {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pill-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .pill-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: var(--surface-subtle);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border);
+    }
+    .pill-stop {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid #E5B8B0;
+      background: #FDF2F0;
+      color: #A62B17;
+    }
+
+    /* Architecture / Features Grid */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+    .card-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      letter-spacing: -0.015em;
+      font-weight: 600;
+    }
+    .card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+      line-height: 1.6;
+    }
+
+    /* Command Explorer */
+    .explorer-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .filter-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .tab-btn {
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+    }
+    .tab-btn.active {
+      background: var(--ink);
+      color: #FFFFFF;
+      border-color: var(--ink);
+    }
+    .search-input {
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      padding: 7px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--ink);
+      min-width: 220px;
+    }
+    .search-input:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+      border-color: var(--accent);
+    }
+    .cmd-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .cmd-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .cmd-phrase {
+      font-weight: 600;
+      font-size: 13.5px;
+      color: var(--ink);
+    }
+    .cmd-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+    .kbd {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 1px 6px;
+      color: var(--ink);
+      font-size: 11px;
+    }
+
+    /* Quick Start & Models */
+    .setup-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+    }
+    .setup-tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-subtle);
+      overflow-x: auto;
+    }
+    .setup-tab {
+      padding: 12px 18px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+    }
+    .setup-tab.active {
+      color: var(--ink);
+      background: var(--surface);
+      border-bottom-color: var(--accent);
+    }
+    .setup-body { padding: 24px; }
+    .step-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .step-row {
+      display: grid;
+      grid-template-columns: 28px 1fr;
+      gap: 12px;
+      align-items: start;
+    }
+    .step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-strong);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      display: grid;
+      place-items: center;
+      color: var(--ink);
+      margin-top: 2px;
+    }
+    .code-block {
+      margin-top: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .code-block pre {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--ink);
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .copy-btn {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 5px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      flex-shrink: 0;
+    }
+    .copy-btn:hover { color: var(--ink); border-color: var(--ink-muted); }
+
+    /* Provider Grid */
+    .provider-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-top: 20px;
+    }
+    .provider-card {
+      text-align: left;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .provider-card:hover { border-color: var(--border-strong); }
+    .provider-card.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    .provider-name {
+      font-weight: 600;
+      font-size: 14.5px;
+      color: var(--ink);
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .tag-free {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--green);
+      background: var(--green-soft);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .provider-model {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .provider-note {
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      line-height: 1.45;
+    }
+    .provider-detail {
+      margin-top: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 18px;
+    }
+
+    /* Safety Modes */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .mode-btn {
+      text-align: left;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .mode-btn.active {
+      border-color: var(--ink);
+      background: var(--ink);
+      color: #FFFFFF;
+    }
+    .mode-btn.active .mode-sub { color: #D6D3CD; }
+    .mode-name { font-weight: 600; font-size: 14px; margin-bottom: 2px; }
+    .mode-sub { font-size: 12px; color: var(--ink-secondary); }
+    .mode-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 24px;
+      align-items: center;
+    }
+    .safety-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      font-size: 13.5px;
+    }
+    .safety-table th, .safety-table td {
+      text-align: left;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .safety-table th {
+      background: var(--surface-subtle);
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+    }
+    .safety-table tr:last-child td { border-bottom: none; }
+
+    /* Downloads & Footer */
+    .asset-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+    .asset-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .asset-name {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .asset-size {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-top: 4px;
+    }
+    .site-footer {
+      padding: 40px 0 56px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+    .footer-links a:hover { color: var(--ink); text-decoration: underline; }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--ink);
+      color: #FFFFFF;
+      font-size: 13px;
+      padding: 9px 14px;
+      border-radius: 8px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      z-index: 60;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 860px) {
+      .nav-links { display: none; }
+      .mobile-menu-btn { display: inline-flex; }
+      .spec-strip { grid-template-columns: repeat(2, 1fr); }
+      .grid-2, .cmd-grid, .provider-grid, .asset-grid, .pill-lab, .mode-panel {
+        grid-template-columns: 1fr;
+      }
+      .mode-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 520px) {
+      .container { padding: 0 16px; }
+      .hero { padding: 40px 0 36px; }
+      .section { padding: 44px 0; }
+      .spec-strip { grid-template-columns: 1fr; }
+      .header-actions .btn-primary { display: none; }
+      .mock-pill { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 12a10 10 0 0 0-20 0Z" />
+            <path d="M6 12c0 1.7.7 4.2 6 9.5 5.3-5.3 6-7.8 6-9.5" />
+            <path d="M12 12v9.5" />
+          </svg>
+        </span>
+        <span>Freefall for Windows</span>
+        <span class="brand-tag">v0.4.0-beta.1</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#demo">Demo</a>
+        <a href="#commands">38 Commands</a>
+        <a href="#quickstart">Quick Start</a>
+        <a href="#models">Models</a>
+        <a href="#safety">Safety</a>
+      </nav>
+
+      <div class="header-actions">
+        <a href="https://github.com/voyager67/freefall-windows" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" id="github-star-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.7.12 2.5.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
+          <span id="star-label">GitHub</span>
+        </a>
+        <a href="#downloads" class="btn btn-primary">Download .exe</a>
+        <button type="button" class="mobile-menu-btn" id="mobile-menu-toggle" aria-expanded="false" aria-controls="mobile-drawer">Menu</button>
+      </div>
+    </div>
+    <div class="mobile-drawer" id="mobile-drawer">
+      <a href="#demo">Live Demo</a>
+      <a href="#commands">38 Instant Commands</a>
+      <a href="#quickstart">Quick Start</a>
+      <a href="#models">Models &amp; Local Ollama</a>
+      <a href="#safety">Safety Architecture</a>
+      <a href="#downloads">Download v0.4.0-beta.1</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="hero-eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span>Windows 10 &amp; 11</span>
+          <span>/</span>
+          <span>Rust + Tauri v2 + Native Win32</span>
+          <span>/</span>
+          <span>MIT License</span>
+        </div>
+
+        <h1 class="hero-title">Talk to your Windows PC. It sees the screen and clicks for you.</h1>
+
+        <p class="hero-sub">
+          Freefall for Windows is an open-source, hands-free desktop agent built natively with Rust, Tauri v2, Windows Graphics Capture, and Win32 UI Automation. Zero Electron overhead. Bring your own API key or run 100% locally with Ollama.
+        </p>
+
+        <div class="hero-cta">
+          <a href="https://github.com/voyager67/freefall-windows/releases/download/v0.4.0-beta.1/freefall-desktop.exe" class="btn btn-primary btn-lg">
+            Download freefall-desktop.exe (9.31 MB)
+          </a>
+          <a href="https://github.com/voyager67/freefall-windows" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-lg">
+            View Source on GitHub
+          </a>
+          <a href="#quickstart" class="btn btn-secondary btn-lg">
+            Setup Guide
+          </a>
+        </div>
+
+        <div class="hero-meta">
+          <span>Latest: v0.4.0-beta.1 (Pre-release)</span>
+          <span>No Rust required for pre-built .exe</span>
+          <span>Native port of walidboulanouar/freefall</span>
+        </div>
+
+        <div class="spec-strip" aria-label="Verified technical specifications">
+          <div class="spec-cell">
+            <div class="spec-value">~16 ms</div>
+            <div class="spec-label">Windows Graphics Capture (WGC) frame latency</div>
+          </div>
+          <div class="spec-cell">
+            <div class="spec-value">150 ms</div>
+            <div class="spec-label">Fast-settle inter-step wait (down from ~1.3s)</div>
+          </div>
+          <div class="spec-cell">
+            <div class="spec-value">38 &lt;5ms</div>
+            <div class="spec-label">Zero-AI instant Windows, browser &amp; media commands</div>
+          </div>
+          <div class="spec-cell">
+            <div class="spec-value">Esc × 2</div>
+            <div class="spec-label">Instant hardware kill-switch + physical mouse takeover</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="demo">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">01 / Live Capture on Windows 11</div>
+            <h2 class="section-title">Multi-app hands-free execution in one voice prompt.</h2>
+            <p class="section-desc">Recorded on Windows 11 running Freefall v0.4.0-beta.1 at 1.5× speed — chaining Chrome, YouTube search, window snapping, and Notepad without mid-task popups.</p>
+          </div>
+          <a href="https://github.com/voyager67/freefall-windows/releases/tag/v0.4.0-beta.1" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Release Notes</a>
+        </div>
+
+        <div class="demo-frame">
+          <div class="demo-chrome">
+            <span>freefall-v0.4-multitasking-demo.mp4 — 1920×1080 (12.7s)</span>
+            <div class="win-controls" aria-hidden="true">
+              <span>─</span>
+              <span>□</span>
+              <span>×</span>
+            </div>
+          </div>
+          <div class="demo-video-wrap">
+            <video controls playsinline preload="metadata" aria-label="Freefall for Windows v0.4.0-beta.1 live multitasking demo">
+              <source src="https://github.com/user-attachments/assets/fc8f3cef-9fab-4e0d-88ab-1d7a57c70ee1" type="video/mp4" />
+              Your browser cannot play inline MP4 video. Watch directly on GitHub Releases.
+            </video>
+          </div>
+          <div class="demo-caption">
+            <span class="demo-prompt">"Open Chrome, go to youtube.com and search for lofi beats, snap it left, and then open Notepad and type Built with Freefall v0.4 hands-free on Windows"</span>
+            <a href="https://github.com/user-attachments/assets/fc8f3cef-9fab-4e0d-88ab-1d7a57c70ee1" target="_blank" rel="noopener noreferrer" style="font-weight:500;color:var(--accent);white-space:nowrap;">Open raw video &rarr;</a>
+          </div>
+        </div>
+
+        <div class="pill-lab" aria-label="Interactive floating pill state preview">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-muted);margin-bottom:4px;">3-STATE FLOATING PILL (380×72 PX)</div>
+            <div style="font-weight:600;font-size:16px;margin-bottom:4px;">Always-on-top compact bar with live step tracking</div>
+            <div style="font-size:13.5px;color:var(--ink-secondary);">Click a state below to preview how the Tauri pill indicates Idle, Wake Listening (blue), and Autonomous Acting (green) with queued handoffs and 1-click Stop.</div>
+            <div class="pill-controls" role="group" aria-label="Pill state selector">
+              <button type="button" class="state-btn" data-pill-state="idle">Idle</button>
+              <button type="button" class="state-btn active" data-pill-state="listening">Listening (Wake)</button>
+              <button type="button" class="state-btn" data-pill-state="acting">Acting (Step 3)</button>
+            </div>
+          </div>
+
+          <div class="mock-pill listening" id="mock-pill" aria-live="polite">
+            <div class="pill-left">
+              <span class="pill-indicator" aria-hidden="true"></span>
+              <div style="min-width:0;">
+                <div class="pill-status-title" id="pill-title">Listening — WebAudio VAD</div>
+                <div class="pill-status-sub" id="pill-sub">300ms pre-roll · auto-send on 1.1s pause</div>
+              </div>
+            </div>
+            <div class="pill-right">
+              <span class="pill-badge" id="pill-badge">Wake ON</span>
+              <button type="button" class="pill-stop" id="pill-stop-btn">Stop</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">02 / Built for Windows, Not Wrapped in Electron</div>
+            <h2 class="section-title">What changed in v0.4.0-beta.1</h2>
+            <p class="section-desc">Designed around native Win32 primitives so voice capture, screen highlights, and multi-app execution stay responsive on everyday Windows 10 and 11 machines.</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <div class="card-kicker"><span>VOICE PIPELINE</span><span>WEBAUDIO VAD</span></div>
+            <h3>Hands-Free Voice Loop + Auto-STT</h3>
+            <p>Native WebAudio Voice Activity Detection replaces brittle WebView2 speech recognition: 300 ms pre-roll buffer, 1.1 s silence auto-send, instant barge-in, Talk-Back enabled by default, and automatic Speech-to-Text routing across Gemini, OpenAI, DeepSeek ASR, and local Whisper.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-kicker"><span>EXECUTION ENGINE</span><span>150 MS SETTLE</span></div>
+            <h3>Unlimited Autonomous Multitasking</h3>
+            <p>Removes the 6-turn cap (<code>FREEFALL_UNLIMITED_TURNS=1</code>), cuts inter-step settle lag from ~1.3 s to 150 ms (<code>fast_settle</code>), and adds <code>StepScratchpad</code>, <code>TaskQueue</code>, compound request splitting ("do X and then do Y"), and anti-self-click safeguards.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-kicker"><span>NATIVE WIN32</span><span>RUST + TAURI V2</span></div>
+            <h3>WGC Capture, UI Automation &amp; Click-Through Overlay</h3>
+            <p>Uses Windows Graphics Capture (~16 ms frames), Win32 <code>SendInput</code>, Microsoft UI Automation tree inspection, and a transparent click-through highlight overlay (<code>x-draw</code>) so you always see where Freefall is about to act.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-kicker"><span>LOCAL SECURITY</span><span>ZERO PLAINTEXT KEYS</span></div>
+            <h3>Credential Manager + Loopback HMAC Lock</h3>
+            <p>API keys live natively inside Windows Credential Manager. The managed Python brain on <code>127.0.0.1:8765</code> enforces mutual HMAC-SHA256 authentication (<code>FREEFALL_OWNER_TOKEN</code>) so other local processes cannot hijack it.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="commands">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">03 / Zero-AI Local Fast Path</div>
+            <h2 class="section-title">38 instant Windows commands in under 5 ms.</h2>
+            <p class="section-desc">Routine window management, browser tabs, editing chords, system shortcuts, and media keys execute locally without making a single LLM call or spending a token.</p>
+          </div>
+          <span style="font-family:var(--font-mono);font-size:12.5px;color:var(--ink-secondary);" id="cmd-count">Showing 38 of 38 commands</span>
+        </div>
+
+        <div class="explorer-toolbar">
+          <div class="filter-tabs" role="tablist" aria-label="Command categories" id="cmd-tabs">
+            <button type="button" class="tab-btn active" data-cat="all">All (38)</button>
+            <button type="button" class="tab-btn" data-cat="windows">Windows &amp; Desktops</button>
+            <button type="button" class="tab-btn" data-cat="browser">Browser &amp; Tabs</button>
+            <button type="button" class="tab-btn" data-cat="editing">Editing</button>
+            <button type="button" class="tab-btn" data-cat="system">Quick Actions</button>
+            <button type="button" class="tab-btn" data-cat="media">Media &amp; Scroll</button>
+          </div>
+          <input type="search" id="cmd-search" class="search-input" placeholder="Filter commands (e.g. snap, mute, tab)..." aria-label="Filter instant commands" />
+        </div>
+
+        <div class="cmd-grid" id="cmd-grid"></div>
+      </div>
+    </section>
+
+    <section class="section" id="quickstart">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">04 / Installation</div>
+            <h2 class="section-title">Up and running in two minutes.</h2>
+            <p class="section-desc">Use the pre-built Windows binary (no Rust compiler required) or build straight from source on Windows 10 &amp; 11.</p>
+          </div>
+        </div>
+
+        <div class="setup-box">
+          <div class="setup-tabs" role="tablist" aria-label="Installation method">
+            <button type="button" class="setup-tab active" data-setup="prebuilt">Pre-Built App (Recommended — No Rust Needed)</button>
+            <button type="button" class="setup-tab" data-setup="source">Build from Source (Rust 1.85+ &amp; MSVC)</button>
+          </div>
+
+          <div class="setup-body" id="setup-prebuilt">
+            <ol class="step-list">
+              <li class="step-row">
+                <span class="step-num">1</span>
+                <div>
+                  <strong>Download the Windows app</strong> — grab <code>freefall-desktop.exe</code> (or <code>freefall-windows-x64.zip</code>) from the <a href="https://github.com/voyager67/freefall-windows/releases/tag/v0.4.0-beta.1" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">v0.4.0-beta.1 release</a>.
+                </div>
+              </li>
+              <li class="step-row">
+                <span class="step-num">2</span>
+                <div>
+                  <strong>Install the Python brain once</strong> — requires Python 3.11+ in PowerShell:
+                  <div class="code-block">
+                    <pre id="code-pip">pip install git+https://github.com/voyager67/freefall-windows.git</pre>
+                    <button type="button" class="copy-btn" data-copy-target="code-pip">Copy</button>
+                  </div>
+                </div>
+              </li>
+              <li class="step-row">
+                <span class="step-num">3</span>
+                <div>
+                  <strong>Launch <code>freefall-desktop.exe</code></strong> — if Windows SmartScreen prompts for an unsigned open-source binary, click <em>More info &rarr; Run anyway</em>. Open <strong>Settings</strong>, pick a provider (Gemini, Ollama, OpenAI, Anthropic, DeepSeek, or OpenRouter), save your key, and click <strong>Save &amp; Restart Brain</strong>.
+                </div>
+              </li>
+              <li class="step-row">
+                <span class="step-num">4</span>
+                <div>
+                  <strong>Go hands-free</strong> — switch to <strong>Drive</strong> mode, tap <strong>Wake</strong> (blue pill glow) to talk, or click <code>▬</code> to collapse into the slim 380×72 floating bar.
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="setup-body" id="setup-source" style="display:none;">
+            <p style="margin:0 0 14px;color:var(--ink-secondary);font-size:14px;">Requires <strong>Python 3.11+</strong>, <strong>Rust 1.85+ (MSVC)</strong>, and <strong>Visual Studio C++ Build Tools</strong> on Windows 10 or 11:</p>
+            <div class="code-block">
+              <pre id="code-source">git clone https://github.com/voyager67/freefall-windows.git
+cd freefall-windows
+python -m pip install -e .
+cd clients\windows-app\src-tauri
+cargo run</pre>
+              <button type="button" class="copy-btn" data-copy-target="code-source">Copy</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="models">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">05 / Bring Your Own Key or 100% Local</div>
+            <h2 class="section-title">No subscriptions. No proxy server.</h2>
+            <p class="section-desc">Freefall talks directly to your chosen provider or local Ollama runtime. Select a provider below to inspect its default model and setup command.</p>
+          </div>
+        </div>
+
+        <div class="provider-grid" id="provider-grid"></div>
+
+        <div class="provider-detail" id="provider-detail">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
+            <div>
+              <strong id="pd-name" style="font-size:15px;">Local (Ollama)</strong>
+              <span style="margin-left:8px;font-family:var(--font-mono);font-size:12px;color:var(--accent);" id="pd-model">qwen3-vl:4b-instruct</span>
+            </div>
+            <span style="font-size:12.5px;color:var(--ink-secondary);" id="pd-note">100% free &amp; offline local vision model</span>
+          </div>
+          <div class="code-block" style="margin-top:8px;">
+            <pre id="pd-cmd">ollama pull qwen3-vl:4b-instruct</pre>
+            <button type="button" class="copy-btn" data-copy-target="pd-cmd">Copy</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="safety">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">06 / Safety-First Architecture</div>
+            <h2 class="section-title">You stay in physical control at every step.</h2>
+            <p class="section-desc">Step up gradually from read-only planning to full desktop automation. Nudging your mouse, touching a key, or tapping <code>Esc</code> twice aborts execution immediately.</p>
+          </div>
+        </div>
+
+        <div class="mode-grid" role="tablist" aria-label="Execution modes" id="mode-grid">
+          <button type="button" class="mode-btn" data-mode="dry-run">
+            <div class="mode-name">Dry-run</div>
+            <div class="mode-sub">Plan only, zero actions</div>
+          </button>
+          <button type="button" class="mode-btn" data-mode="guide">
+            <div class="mode-name">Guide</div>
+            <div class="mode-sub">Highlights on screen only</div>
+          </button>
+          <button type="button" class="mode-btn" data-mode="background">
+            <div class="mode-name">Background</div>
+            <div class="mode-sub">Single-app UI Automation</div>
+          </button>
+          <button type="button" class="mode-btn active" data-mode="drive">
+            <div class="mode-name">Drive</div>
+            <div class="mode-sub">Full mouse &amp; keyboard</div>
+          </button>
+        </div>
+
+        <div class="mode-panel" id="mode-panel">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--accent);margin-bottom:4px;" id="mp-tag">ACTIVE MODE: DRIVE</div>
+            <h3 style="margin:0 0 6px;font-size:18px;" id="mp-title">Full hands-free mouse &amp; keyboard control</h3>
+            <p style="margin:0;font-size:14px;color:var(--ink-secondary);" id="mp-desc">Uses one-time upfront session approval for smooth multi-app workflows without constant popups. You can still toggle "Ask before risky actions" ON in Settings anytime for per-action confirmation.</p>
+          </div>
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;font-family:var(--font-mono);font-size:12px;color:var(--ink-secondary);" id="mp-guard">
+            <div style="color:var(--ink);font-weight:600;margin-bottom:6px;">Active Safeguards</div>
+            <div>&bull; Esc &times; 2 instant kill-switch</div>
+            <div>&bull; Physical mouse/key takeover</div>
+            <div>&bull; Rust-side dangerous chord checks</div>
+          </div>
+        </div>
+
+        <table class="safety-table" aria-label="Security layers">
+          <thead>
+            <tr>
+              <th style="width:28%;">Layer</th>
+              <th>How Freefall Protects Your Machine</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Physical Takeover</strong></td>
+              <td>Moving your mouse, pressing any key, clicking <strong>Stop</strong> on the pill, or tapping <code>Esc</code> twice aborts the running task immediately.</td>
+            </tr>
+            <tr>
+              <td><strong>Credential Storage</strong></td>
+              <td>Zero plaintext API keys on disk — all provider secrets are stored natively in <strong>Windows Credential Manager</strong>.</td>
+            </tr>
+            <tr>
+              <td><strong>Loopback Ownership Proof</strong></td>
+              <td>The local Python brain (<code>127.0.0.1:8765</code>) requires mutual HMAC-SHA256 authentication (<code>FREEFALL_OWNER_TOKEN</code>) to block local process hijacking.</td>
+            </tr>
+            <tr>
+              <td><strong>Upfront or Per-Action Consent</strong></td>
+              <td>Approve Drive mode once per session, or enable per-action confirmation for risky steps anytime in Settings.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="downloads">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">07 / Release Artifacts</div>
+            <h2 class="section-title">Download v0.4.0-beta.1</h2>
+            <p class="section-desc">Built via GitHub Actions on Windows x64 with green CI and CodeQL checks. Pre-release beta — bug reports and Windows 10/11 test feedback are welcome on GitHub.</p>
+          </div>
+          <a href="https://github.com/voyager67/freefall-windows/releases" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">All Releases (v0.3.0 &rarr; v0.4.0)</a>
+        </div>
+
+        <div class="asset-grid">
+          <div class="asset-card">
+            <div>
+              <div class="asset-name">freefall-desktop.exe</div>
+              <div class="asset-size">9.31 MB &middot; Tauri v2 Desktop App</div>
+              <p style="margin:10px 0 0;font-size:13.5px;color:var(--ink-secondary);">Standalone GUI with the 3-state floating pill, hands-free VAD voice loop, settings UI, and click-through overlay.</p>
+            </div>
+            <a href="https://github.com/voyager67/freefall-windows/releases/download/v0.4.0-beta.1/freefall-desktop.exe" class="btn btn-primary">Download .exe</a>
+          </div>
+
+          <div class="asset-card">
+            <div>
+              <div class="asset-name">freefall-windows-x64.zip</div>
+              <div class="asset-size">3.79 MB &middot; Portable Bundle</div>
+              <p style="margin:10px 0 0;font-size:13.5px;color:var(--ink-secondary);">Compressed x64 archive for portable installs or environments that restrict direct <code>.exe</code> downloads.</p>
+            </div>
+            <a href="https://github.com/voyager67/freefall-windows/releases/download/v0.4.0-beta.1/freefall-windows-x64.zip" class="btn btn-secondary">Download .zip</a>
+          </div>
+
+          <div class="asset-card">
+            <div>
+              <div class="asset-name">freefall-windows.exe</div>
+              <div class="asset-size">1.39 MB &middot; Native Win32 CLI Client</div>
+              <p style="margin:10px 0 0;font-size:13.5px;color:var(--ink-secondary);">Lightweight Rust CLI driver for terminal workflows, scripting, and direct WGC / SendInput automation.</p>
+            </div>
+            <a href="https://github.com/voyager67/freefall-windows/releases/download/v0.4.0-beta.1/freefall-windows.exe" class="btn btn-secondary">Download CLI</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Freefall for Windows</strong> &middot; MIT License &middot; Native Windows 10/11 port of <a href="https://github.com/walidboulanouar/freefall" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;">walidboulanouar/freefall</a>.
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/voyager67/freefall-windows" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+        <a href="https://github.com/voyager67/freefall-windows/releases/tag/v0.4.0-beta.1" target="_blank" rel="noopener noreferrer">v0.4.0-beta.1</a>
+        <a href="https://github.com/voyager67/freefall-windows/issues" target="_blank" rel="noopener noreferrer">Report an Issue</a>
+        <a href="https://github.com/voyager67/freefall-windows/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">Copied to clipboard</div>
+
+  <script>
+    (function () {
+      const COMMANDS = [
+        // Windows & Desktops (11)
+        { phrase: 'Snap left', keys: 'Win + Left', cat: 'windows' },
+        { phrase: 'Snap right', keys: 'Win + Right', cat: 'windows' },
+        { phrase: 'Maximize window', keys: 'Win + Up', cat: 'windows' },
+        { phrase: 'Minimize window', keys: 'Win + Down', cat: 'windows' },
+        { phrase: 'Fullscreen', keys: 'F11', cat: 'windows' },
+        { phrase: 'Switch window', keys: 'Alt + Tab', cat: 'windows' },
+        { phrase: 'Close window', keys: 'Alt + F4', cat: 'windows' },
+        { phrase: 'Show desktop', keys: 'Win + D', cat: 'windows' },
+        { phrase: 'Next desktop', keys: 'Win + Ctrl + Right', cat: 'windows' },
+        { phrase: 'Previous desktop', keys: 'Win + Ctrl + Left', cat: 'windows' },
+        { phrase: 'New desktop', keys: 'Win + Ctrl + D', cat: 'windows' },
+        // Browser & Tabs (8)
+        { phrase: 'Next tab', keys: 'Ctrl + Tab', cat: 'browser' },
+        { phrase: 'Previous tab', keys: 'Ctrl + Shift + Tab', cat: 'browser' },
+        { phrase: 'Close tab', keys: 'Ctrl + W', cat: 'browser' },
+        { phrase: 'Reopen tab', keys: 'Ctrl + Shift + T', cat: 'browser' },
+        { phrase: 'Address bar', keys: 'Ctrl + L', cat: 'browser' },
+        { phrase: 'Zoom in', keys: 'Ctrl + =', cat: 'browser' },
+        { phrase: 'Zoom out', keys: 'Ctrl + -', cat: 'browser' },
+        { phrase: 'Reset zoom', keys: 'Ctrl + 0', cat: 'browser' },
+        // Editing (10)
+        { phrase: 'Select all', keys: 'Ctrl + A', cat: 'editing' },
+        { phrase: 'Copy', keys: 'Ctrl + C', cat: 'editing' },
+        { phrase: 'Paste', keys: 'Ctrl + V', cat: 'editing' },
+        { phrase: 'Cut', keys: 'Ctrl + X', cat: 'editing' },
+        { phrase: 'Undo', keys: 'Ctrl + Z', cat: 'editing' },
+        { phrase: 'Redo', keys: 'Ctrl + Y', cat: 'editing' },
+        { phrase: 'Save', keys: 'Ctrl + S', cat: 'editing' },
+        { phrase: 'Bold', keys: 'Ctrl + B', cat: 'editing' },
+        { phrase: 'Italic', keys: 'Ctrl + I', cat: 'editing' },
+        { phrase: 'Underline', keys: 'Ctrl + U', cat: 'editing' },
+        // Quick Actions (4)
+        { phrase: 'Open files', keys: 'Win + E', cat: 'system' },
+        { phrase: 'Open settings', keys: 'Win + I', cat: 'system' },
+        { phrase: 'Take a screenshot', keys: 'Win + Shift + S', cat: 'system' },
+        { phrase: 'Open task manager', keys: 'Ctrl + Shift + Esc', cat: 'system' },
+        // Media & Scroll (5) -> Total 38? Wait: let's count: 11 + 8 + 10 + 4 = 33; + 5 = 38!
+        { phrase: 'Scroll down / up', keys: 'Win32 Wheel', cat: 'media' },
+        { phrase: 'Volume up / down', keys: 'VK_VOLUME_UP/DN', cat: 'media' },
+        { phrase: 'Mute', keys: 'VK_VOLUME_MUTE', cat: 'media' },
+        { phrase: 'Play / pause', keys: '0xB3 MediaPlayPause', cat: 'media' },
+        { phrase: 'Next / previous track', keys: '0xB0 / 0xB1 Media', cat: 'media' }
+      ];
+
+      const PROVIDERS = [
+        {
+          id: 'ollama',
+          name: 'Local (Ollama)',
+          badge: '100% Free',
+          model: 'qwen3-vl:4b-instruct',
+          note: 'Runs completely offline on your Windows machine with zero API keys.',
+          cmd: 'ollama pull qwen3-vl:4b-instruct'
+        },
+        {
+          id: 'gemini',
+          name: 'Google Gemini',
+          badge: 'Free Tier',
+          model: 'gemini-3.5-flash-lite',
+          note: 'Free tier via Google AI Studio + built-in auto-STT and Gemini Live support.',
+          cmd: '# Get a free key at https://aistudio.google.com/apikey\n# Paste into Freefall Settings -> Google Gemini -> Save & Restart Brain'
+        },
+        {
+          id: 'openai',
+          name: 'OpenAI',
+          badge: 'BYOK',
+          model: 'gpt-6-luna',
+          note: 'Supports GPT vision models with native audio transcription fallback.',
+          cmd: '# Paste your OpenAI API key in Freefall Settings -> OpenAI -> Save & Restart Brain'
+        },
+        {
+          id: 'anthropic',
+          name: 'Anthropic',
+          badge: 'BYOK',
+          model: 'claude-haiku-5-5',
+          note: 'Strong multi-step desktop reasoning and fine-grained UI targeting.',
+          cmd: '# Paste your Anthropic API key in Freefall Settings -> Anthropic -> Save & Restart Brain'
+        },
+        {
+          id: 'deepseek',
+          name: 'DeepSeek',
+          badge: 'Low Cost',
+          model: 'deepseek-flash',
+          note: 'Low-cost vision planning paired with built-in DeepSeek ASR routing.',
+          cmd: '# Paste your DeepSeek API key in Freefall Settings -> DeepSeek -> Save & Restart Brain'
+        },
+        {
+          id: 'openrouter',
+          name: 'OpenRouter',
+          badge: 'Multi-Model',
+          model: 'Any vision model',
+          note: 'Use a single OpenRouter key to switch between dozens of vision models.',
+          cmd: '# Paste your OpenRouter API key in Freefall Settings -> OpenRouter -> Save & Restart Brain'
+        }
+      ];
+
+      const MODES = {
+        'dry-run': {
+          tag: 'ACTIVE MODE: DRY-RUN',
+          title: 'Plan steps without touching your desktop',
+          desc: 'Freefall captures your screen context and prints the exact sequence of actions it would run, without moving your cursor or sending a single keystroke.',
+          guards: ['Zero mouse or keyboard input', 'Safe for testing new prompts', 'Full step-by-step plan preview']
+        },
+        'guide': {
+          tag: 'ACTIVE MODE: GUIDE',
+          title: 'Visual highlights only via click-through overlay',
+          desc: 'Draws crisp target highlights directly on your screen using the transparent Win32 click-through overlay (x-draw) so you can click manually while Freefall guides you.',
+          guards: ['Transparent click-through overlay', 'Never clicks or types for you', 'Ideal for learning unfamiliar apps']
+        },
+        'background': {
+          tag: 'ACTIVE MODE: BACKGROUND',
+          title: 'Scoped single-app UI Automation',
+          desc: 'Interacts with a targeted application window via Microsoft UI Automation while keeping control bounded to that app.',
+          guards: ['Scoped to target window', 'Physical takeover anytime', 'Esc x 2 instant kill-switch']
+        },
+        'drive': {
+          tag: 'ACTIVE MODE: DRIVE',
+          title: 'Full hands-free mouse & keyboard control',
+          desc: 'Uses one-time upfront session approval for smooth multi-app workflows without constant popups. You can still toggle "Ask before risky actions" ON in Settings anytime for per-action confirmation.',
+          guards: ['Esc x 2 instant kill-switch', 'Physical mouse/key takeover', 'Rust-side dangerous chord checks']
+        }
+      };
+
+      const PILL_STATES = {
+        idle: {
+          cls: '',
+          title: 'Freefall Ready',
+          sub: 'Drive mode · Click Wake or type a task',
+          badge: 'Idle'
+        },
+        listening: {
+          cls: 'listening',
+          title: 'Listening — WebAudio VAD',
+          sub: '300ms pre-roll · auto-send on 1.1s pause',
+          badge: 'Wake ON'
+        },
+        acting: {
+          cls: 'acting',
+          title: 'Step 3 — Snapping Chrome left',
+          sub: '150ms fast-settle · +1 task queued (Notepad)',
+          badge: 'Step 3'
+        }
+      };
+
+      // Mobile menu
+      const menuBtn = document.getElementById('mobile-menu-toggle');
+      const drawer = document.getElementById('mobile-drawer');
+      if (menuBtn && drawer) {
+        menuBtn.addEventListener('click', () => {
+          const open = drawer.classList.toggle('open');
+          menuBtn.setAttribute('aria-expanded', String(open));
+        });
+        drawer.querySelectorAll('a').forEach((link) => {
+          link.addEventListener('click', () => {
+            drawer.classList.remove('open');
+            menuBtn.setAttribute('aria-expanded', 'false');
+          });
+        });
+      }
+
+      // Pill state preview
+      const mockPill = document.getElementById('mock-pill');
+      const pillTitle = document.getElementById('pill-title');
+      const pillSub = document.getElementById('pill-sub');
+      const pillBadge = document.getElementById('pill-badge');
+      const pillBtns = document.querySelectorAll('[data-pill-state]');
+
+      function setPillState(key) {
+        const s = PILL_STATES[key] || PILL_STATES.idle;
+        mockPill.className = 'mock-pill' + (s.cls ? ' ' + s.cls : '');
+        pillTitle.textContent = s.title;
+        pillSub.textContent = s.sub;
+        pillBadge.textContent = s.badge;
+        pillBtns.forEach((b) => b.classList.toggle('active', b.dataset.pillState === key));
+      }
+      pillBtns.forEach((b) => b.addEventListener('click', () => setPillState(b.dataset.pillState)));
+      const pillStopBtn = document.getElementById('pill-stop-btn');
+      if (pillStopBtn) {
+        pillStopBtn.addEventListener('click', () => {
+          setPillState('idle');
+          showToast('Task aborted — returned to Idle');
+        });
+      }
+
+      // 38 Instant Commands Explorer
+      let activeCat = 'all';
+      let searchQuery = '';
+      const cmdGrid = document.getElementById('cmd-grid');
+      const cmdCount = document.getElementById('cmd-count');
+      const cmdSearch = document.getElementById('cmd-search');
+      const cmdTabs = document.querySelectorAll('#cmd-tabs .tab-btn');
+
+      function renderCommands() {
+        const q = searchQuery.trim().toLowerCase();
+        const filtered = COMMANDS.filter((c) => {
+          const catOk = activeCat === 'all' || c.cat === activeCat;
+          const qOk = !q || c.phrase.toLowerCase().includes(q) || c.keys.toLowerCase().includes(q) || c.cat.includes(q);
+          return catOk && qOk;
+        });
+        cmdCount.textContent = 'Showing ' + filtered.length + ' of ' + COMMANDS.length + ' commands';
+        if (filtered.length === 0) {
+          cmdGrid.innerHTML = '<div style="grid-column:1/-1;padding:20px;background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--ink-secondary);font-size:13.5px;">No matching instant commands. Anything outside these 38 routes automatically to your vision model.</div>';
+          return;
+        }
+        cmdGrid.innerHTML = filtered.map((c) => (
+          '<div class="cmd-item">' +
+            '<div class="cmd-phrase">"' + c.phrase + '"</div>' +
+            '<div class="cmd-meta">' +
+              '<span class="kbd">' + c.keys + '</span>' +
+              '<span>&lt;5 ms</span>' +
+            '</div>' +
+          '</div>'
+        )).join('');
+      }
+      cmdTabs.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeCat = btn.dataset.cat;
+          cmdTabs.forEach((b) => b.classList.toggle('active', b === btn));
+          renderCommands();
+        });
+      });
+      if (cmdSearch) {
+        cmdSearch.addEventListener('input', (e) => {
+          searchQuery = e.target.value;
+          renderCommands();
+        });
+      }
+      renderCommands();
+
+      // Quick Start Tabs
+      const setupTabs = document.querySelectorAll('.setup-tab');
+      const setupPrebuilt = document.getElementById('setup-prebuilt');
+      const setupSource = document.getElementById('setup-source');
+      setupTabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const mode = tab.dataset.setup;
+          setupTabs.forEach((t) => t.classList.toggle('active', t === tab));
+          setupPrebuilt.style.display = mode === 'prebuilt' ? 'block' : 'none';
+          setupSource.style.display = mode === 'source' ? 'block' : 'none';
+        });
+      });
+
+      // Providers
+      let activeProvider = 'ollama';
+      const providerGrid = document.getElementById('provider-grid');
+      const pdName = document.getElementById('pd-name');
+      const pdModel = document.getElementById('pd-model');
+      const pdNote = document.getElementById('pd-note');
+      const pdCmd = document.getElementById('pd-cmd');
+
+      function renderProviders() {
+        providerGrid.innerHTML = PROVIDERS.map((p) => (
+          '<button type="button" class="provider-card' + (p.id === activeProvider ? ' active' : '') + '" data-provider="' + p.id + '">' +
+            '<div class="provider-name"><span>' + p.name + '</span><span class="tag-free">' + p.badge + '</span></div>' +
+            '<div class="provider-model">' + p.model + '</div>' +
+            '<div class="provider-note">' + p.note + '</div>' +
+          '</button>'
+        )).join('');
+        providerGrid.querySelectorAll('.provider-card').forEach((card) => {
+          card.addEventListener('click', () => {
+            activeProvider = card.dataset.provider;
+            const p = PROVIDERS.find((x) => x.id === activeProvider) || PROVIDERS[0];
+            pdName.textContent = p.name;
+            pdModel.textContent = p.model;
+            pdNote.textContent = p.note;
+            pdCmd.textContent = p.cmd;
+            renderProviders();
+          });
+        });
+      }
+      renderProviders();
+
+      // Safety Mode Selector
+      const modeBtns = document.querySelectorAll('#mode-grid .mode-btn');
+      const mpTag = document.getElementById('mp-tag');
+      const mpTitle = document.getElementById('mp-title');
+      const mpDesc = document.getElementById('mp-desc');
+      const mpGuard = document.getElementById('mp-guard');
+
+      modeBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.mode;
+          const m = MODES[key];
+          if (!m) return;
+          modeBtns.forEach((b) => b.classList.toggle('active', b === btn));
+          mpTag.textContent = m.tag;
+          mpTitle.textContent = m.title;
+          mpDesc.textContent = m.desc;
+          mpGuard.innerHTML = '<div style="color:var(--ink);font-weight:600;margin-bottom:6px;">Active Safeguards</div>' +
+            m.guards.map((g) => '<div>&bull; ' + g + '</div>').join('');
+        });
+      });
+
+      // Copy buttons with fallback
+      const toast = document.getElementById('toast');
+      let toastTimer = null;
+      function showToast(msg) {
+        if (!toast) return;
+        toast.textContent = msg;
+        toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 2000);
+      }
+
+      document.querySelectorAll('[data-copy-target]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const el = document.getElementById(btn.dataset.copyTarget);
+          if (!el) return;
+          const text = el.textContent;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => showToast('Copied to clipboard')).catch(() => fallbackCopy(text));
+          } else {
+            fallbackCopy(text);
+          }
+        });
+      });
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Copied to clipboard');
+        } catch (e) {
+          showToast('Select and copy manually');
+        }
+        document.body.removeChild(ta);
+      }
+
+      // Live GitHub star count (graceful fallback if offline or rate-limited)
+      const starLabel = document.getElementById('star-label');
+      if (starLabel && typeof fetch === 'function') {
+        fetch('https://api.github.com/repos/voyager67/freefall-windows')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data && typeof data.stargazers_count === 'number') {
+              starLabel.textContent = 'Star · ' + data.stargazers_count;
+            }
+          })
+          .catch(() => {});
+      }
+    })();
+  </script>
+</body>
+</html>
