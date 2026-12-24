@@ -158,6 +158,62 @@ pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, drive_consent: boo
     }
 }
 
+
+/// Defense-in-depth check on the Rust client boundary for high-risk Windows
+/// key chords before Win32 SendInput. Returns a human-readable reason when a
+/// `press <chord>` line matches a destructive or system-level Windows shortcut.
+pub fn high_risk_windows_chord(line: &str) -> Option<&'static str> {
+    let trimmed = line.trim();
+    let rest = trimmed
+        .strip_prefix("press ")
+        .or_else(|| trimmed.strip_prefix("PRESS "))?;
+    let mut keys: Vec<String> = rest
+        .split('+')
+        .map(|k| {
+            let low = k.trim().to_ascii_lowercase();
+            match low.as_str() {
+                "ctrl" | "leftctrl" | "rightctrl" | "leftcontrol" | "rightcontrol" => "control".into(),
+                "win" | "super" | "meta" | "leftwin" | "rightwin" | "leftcmd" | "rightcmd" => "cmd".into(),
+                "alt" | "leftalt" | "rightalt" | "leftoption" | "rightoption" => "option".into(),
+                "del" | "forwarddelete" | "delete" => "delete".into(),
+                other => other.to_string(),
+            }
+        })
+        .filter(|k| !k.is_empty())
+        .collect();
+    keys.sort();
+    keys.dedup();
+    let has = |k: &str| keys.iter().any(|x| x == k);
+    if has("control") && has("option") && has("delete") {
+        return Some("system security chord (Ctrl+Alt+Delete)");
+    }
+    if has("shift") && has("delete") {
+        return Some("permanent delete chord (Shift+Delete)");
+    }
+    if has("cmd") && has("r") && keys.len() == 2 {
+        return Some("Windows Run dialog chord (Win+R)");
+    }
+    if has("cmd") && has("l") && keys.len() == 2 {
+        return Some("Windows lock screen chord (Win+L)");
+    }
+    if has("option") && has("f4") && keys.len() == 2 {
+        return Some("close window chord (Alt+F4)");
+    }
+    None
+}
+
+/// Client-side defense-in-depth gate: rejects unconfirmed high-risk Windows
+/// chords unless `confirmed` is explicitly true.
+pub fn check_dangerous_chord(line: &str, confirmed: bool) -> Result<(), String> {
+    if confirmed {
+        return Ok(());
+    }
+    if let Some(reason) = high_risk_windows_chord(line) {
+        return Err(format!("confirm_required: {reason}"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +282,19 @@ mod tests {
         );
         assert!(check_mode(Mode::Guide, Some(Mode::Guide), true, true).is_err());
         assert_eq!(ConfirmPolicy::default(), ConfirmPolicy::Deny);
+    }
+
+    #[test]
+    fn dangerous_windows_chords_require_confirmation_on_client_boundary() {
+        assert!(high_risk_windows_chord("press shift+delete").is_some());
+        assert!(high_risk_windows_chord("press win+r").is_some());
+        assert!(high_risk_windows_chord("press cmd+l").is_some());
+        assert!(high_risk_windows_chord("press alt+f4").is_some());
+        assert!(high_risk_windows_chord("press ctrl+alt+del").is_some());
+        assert!(check_dangerous_chord("press shift+delete", false).is_err());
+        assert!(check_dangerous_chord("press shift+delete", true).is_ok());
+        assert!(check_dangerous_chord("press ctrl+c", false).is_ok());
+        assert!(check_dangerous_chord("press alt+tab", false).is_ok());
+        assert!(check_dangerous_chord("click 100 200", false).is_ok());
     }
 }

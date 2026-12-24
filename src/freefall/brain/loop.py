@@ -60,6 +60,7 @@ from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
+from .planner import StepScratchpad
 from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
 
@@ -173,7 +174,8 @@ def sends_keys(cmd: Command) -> bool:
 
 @dataclass
 class BrainConfig:
-    max_turns: int = 6
+    max_turns: int = 6  # <= 0 means unlimited turns (bounded by max_seconds, stuck detector & Esc)
+    fast_settle: bool = False
     max_seconds: float = 120.0
     max_tokens: int = 600
     frames_per_turn: int = 1
@@ -2364,11 +2366,12 @@ class Brain:
             )
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)
+        self.scratchpad = StepScratchpad(goal=task)
         result = RunResult("max_turns")
         turn = 0
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
         blip_retried = False  # this turn was already planned again after a model blip
-        while turn < self.cfg.max_turns:
+        while self.cfg.max_turns <= 0 or turn < self.cfg.max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
                 result.summary = self.killswitch.reason or "stopped"
@@ -2521,7 +2524,7 @@ class Brain:
                     )
                     if self._after_repeat(changes0, result):
                         break
-                    if turn < self.cfg.max_turns:
+                    if self.cfg.max_turns <= 0 or turn < self.cfg.max_turns:
                         self._done_summary = None
                         continue
                     result.status, result.summary = "unverified", summary
@@ -2544,7 +2547,7 @@ class Brain:
                     # attempt before a retry, including a skipped last turn.
                     if not self.cfg.dry_run and self._after_repeat(changes0, result):
                         break
-                    if not self.cfg.dry_run and turn < self.cfg.max_turns:
+                    if not self.cfg.dry_run and (self.cfg.max_turns <= 0 or turn < self.cfg.max_turns):
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
                             f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."

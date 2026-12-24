@@ -204,6 +204,8 @@ class Config:
     # run), DEFAULT_MAX_TURNS otherwise. Any other value, from the config
     # file, FREEFALL_MAX_TURNS or --max-turns, is used in every mode.
     max_turns: int = 0
+    unlimited_turns: bool = False  # True: no turn cap (FREEFALL_UNLIMITED_TURNS=1)
+    fast_settle: bool = False  # True: low-latency settle for rapid/game actions
     max_seconds: float = 120.0
     max_tokens: int = 600
     frames_per_turn: int = 1
@@ -355,6 +357,8 @@ class Config:
         """The turn limit for a run in `mode` (dry-run, background, drive,
         guide). The user's own max_turns wins; otherwise Drive gets more
         turns than the other modes."""
+        if self.unlimited_turns:
+            return 0
         if self.max_turns > 0:
             return self.max_turns
         return DRIVE_MAX_TURNS if mode == "drive" else DEFAULT_MAX_TURNS

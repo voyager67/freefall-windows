@@ -365,6 +365,9 @@ function applySettingsToUI() {
   renderProviders($("set-provider"), s.provider);
   $("set-model").value = s.model || "";
   $("set-speak").checked = !!s.speak_replies;
+  if ($("set-wake-word")) $("set-wake-word").checked = !!s.wake_word_enabled;
+  if ($("set-unlimited-turns")) $("set-unlimited-turns").checked = s.unlimited_turns !== false;
+  if ($("set-fast-settle")) $("set-fast-settle").checked = !!s.fast_settle;
   $("set-stt-mode").value = s.stt_mode || "cloud";
   $("set-stt-lang").value = s.stt_language || "";
   $("set-confirm-risky").checked = !!s.confirm_risky;
@@ -518,7 +521,7 @@ async function boot() {
     const text = $("ask-input").value.trim();
     if (!text) return;
     $("ask-input").value = "";
-    await dispatchRequest(text, false, false);
+    enqueueOrDispatch(text);
   });
   $("ask-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -592,6 +595,9 @@ async function boot() {
     appState.settings.provider = $("set-provider").value;
     appState.settings.model = $("set-model").value.trim();
     appState.settings.speak_replies = $("set-speak").checked;
+    if ($("set-wake-word")) appState.settings.wake_word_enabled = $("set-wake-word").checked;
+    if ($("set-unlimited-turns")) appState.settings.unlimited_turns = $("set-unlimited-turns").checked;
+    if ($("set-fast-settle")) appState.settings.fast_settle = $("set-fast-settle").checked;
     appState.settings.stt_mode = $("set-stt-mode").value;
     appState.settings.stt_language = $("set-stt-lang").value.trim();
     appState.settings.confirm_risky = $("set-confirm-risky").checked;
@@ -667,6 +673,7 @@ async function boot() {
   await listen("ff:task", ({ payload }) => {
     $("task-title").textContent = `${payload.title} (${payload.state})`;
     const active = payload.state === "active" || payload.state === "queued";
+    updateLivePillState(active);
     $("btn-stop").classList.toggle("hidden", !active);
     if (payload.state === "done" && payload.routine) {
       appState.pendingRoutine = { title: payload.title || "Routine", plan: payload.routine };
@@ -688,6 +695,7 @@ async function boot() {
     }
   });
   await listen("ff:step_queued", ({ payload }) => {
+    updateStepPill(appState.stepsById.size + 1, true);
     appState.stepsById.set(payload.cmd_id, { cmd_id: payload.cmd_id, line: payload.line, ok: null });
     renderSteps();
   });
@@ -777,3 +785,292 @@ function finishConfirm(approved) {
 }
 
 boot();
+
+// ------------------------------------------------------------------ v0.4.0-beta.1 Autonomous Controls
+const v04State = {
+  wakeOn: false,
+  dictationOn: false,
+  compactOn: false,
+  taskBusy: false,
+  taskQueue: [],
+  scrollTimer: null,
+  scrollDir: "down",
+  scrollMs: 900,
+  recognizer: null,
+};
+
+function updateQueuePill() {
+  const pill = $("queue-pill");
+  if (!pill) return;
+  const n = v04State.taskQueue.length;
+  pill.textContent = `${n} queued`;
+  pill.classList.toggle("hidden", n === 0);
+}
+
+function stopContinuousScroll() {
+  if (v04State.scrollTimer) {
+    clearInterval(v04State.scrollTimer);
+    v04State.scrollTimer = null;
+  }
+}
+
+function startContinuousScroll(dir = "down", intervalMs = 900) {
+  stopContinuousScroll();
+  v04State.scrollDir = dir;
+  v04State.scrollMs = Math.max(200, Math.min(2500, intervalMs));
+  v04State.scrollTimer = setInterval(() => {
+    invoke("send_request", { text: `scroll ${v04State.scrollDir} 2` }).catch(() => {});
+  }, v04State.scrollMs);
+}
+
+function splitCompoundRequest(text) {
+  const cleaned = (text || "").trim();
+  if (!cleaned || /["'\u201c\u201d]/.test(cleaned)) return cleaned ? [cleaned] : [];
+  const parts = cleaned.split(/\s+(?:and\s+then|then)\s+/i).map((p) => p.replace(/^[ ,.]+|[ ,.]+$/g, "")).filter(Boolean);
+  return parts.length > 1 ? parts : [cleaned];
+}
+
+function enqueueOrDispatch(text) {
+  const cleaned = (text || "").trim();
+  if (!cleaned) return;
+  const low = cleaned.toLowerCase().replace(/[.!?]+$/, "").trim();
+
+  // Instant stop/interrupt clears scroll + queue and stops active task
+  if (low === "stop" || low === "cancel" || low === "stop everything") {
+    stopContinuousScroll();
+    v04State.taskQueue.length = 0;
+    updateQueuePill();
+    window.speechSynthesis?.cancel();
+    invoke("stop_session").catch(() => {});
+    return;
+  }
+
+  // Continuous scroll commands (inspired by Bubbl)
+  if (/^scroll\s+(?:(up|down)\s+)?slowly$/.test(low)) {
+    const dir = low.includes("up") ? "up" : "down";
+    startContinuousScroll(dir, 950);
+    speakText("Scrolling slowly. Say faster, slower, or stop.");
+    return;
+  }
+  if (v04State.scrollTimer && (low === "faster" || low === "scroll faster")) {
+    startContinuousScroll(v04State.scrollDir, Math.round(v04State.scrollMs * 0.6));
+    return;
+  }
+  if (v04State.scrollTimer && (low === "slower" || low === "scroll slower")) {
+    startContinuousScroll(v04State.scrollDir, Math.round(v04State.scrollMs * 1.5));
+    return;
+  }
+
+  // Continuous dictation toggle
+  if (/^(?:start\s+)?dictation\s+on$|^start\s+dictation$/.test(low)) {
+    v04State.dictationOn = true;
+    speakText("Dictation on. Say Freefall dictation off when done.");
+    return;
+  }
+  if (/^(?:stop\s+)?dictation\s+off$|^stop\s+dictation$/.test(low)) {
+    v04State.dictationOn = false;
+    speakText("Dictation off.");
+    return;
+  }
+
+  // Smart compound chaining + multitasking task queue
+  const parts = splitCompoundRequest(cleaned);
+  if (v04State.taskBusy) {
+    for (const part of parts) v04State.taskQueue.push(part);
+    updateQueuePill();
+    appendLog(`Queued (${v04State.taskQueue.length}): ${cleaned}`);
+    return;
+  }
+  const [first, ...rest] = parts;
+  if (rest.length > 0) {
+    for (const part of rest) v04State.taskQueue.push(part);
+    updateQueuePill();
+  }
+  dispatchRequest(first, false, false).catch((e) => appendLog(`Request failed: ${e}`));
+}
+
+function handleSpokenTranscript(raw) {
+  const text = (raw || "").trim();
+  if (!text) return;
+  const low = text.toLowerCase().replace(/[.!?,]+$/g, "").trim();
+
+  // Barge-in: cut off TTS immediately when user speaks
+  window.speechSynthesis?.cancel();
+
+  // Hands-free voice confirmation when confirm banner is visible
+  const banner = $("confirm-banner");
+  if (banner && !banner.classList.contains("hidden")) {
+    if (/^(?:yes|yeah|yep|approve|confirm|allow|go ahead|do it)$/.test(low)) {
+      $("btn-confirm-approve")?.click();
+      return;
+    }
+    if (/^(?:no|nope|deny|cancel|stop|don't)$/.test(low)) {
+      $("btn-confirm-deny")?.click();
+      return;
+    }
+  }
+
+  // Dictation mode types everything directly until "Freefall dictation off"
+  if (v04State.dictationOn) {
+    if (/^(?:hey\s+)?freefall[,\s]+(?:stop\s+)?dictation\s+off$|^dictation\s+off$/.test(low)) {
+      v04State.dictationOn = false;
+      speakText("Dictation off.");
+      return;
+    }
+    const safe = text.replace(/"/g, "'");
+    invoke("send_request", { text: `type "${safe}"` }).catch(() => {});
+    return;
+  }
+
+  // Active continuous scroll responds without repeating wake word
+  if (v04State.scrollTimer && /^(?:faster|slower|stop|scroll faster|scroll slower)$/.test(low)) {
+    enqueueOrDispatch(low);
+    return;
+  }
+
+  // Wake word extraction: "Hey Freefall ..." or "Freefall ..."
+  const wakeMatch = text.match(/^(?:hey\s+)?free\s*fall[,:\s]+(.+)$/i);
+  if (wakeMatch && wakeMatch[1].trim()) {
+    enqueueOrDispatch(wakeMatch[1].trim());
+  }
+}
+
+async function setWakeWord(on) {
+  v04State.wakeOn = !!on;
+  updateLivePillState(v04State.taskBusy);
+  $("btn-wake")?.classList.toggle("wake-on", v04State.wakeOn);
+  if (!v04State.wakeOn) {
+    if (v04State.vadProcessor) { try { v04State.vadProcessor.disconnect(); } catch (_) {} v04State.vadProcessor = null; }
+    if (v04State.vadCtx) { await v04State.vadCtx.close().catch(() => {}); v04State.vadCtx = null; }
+    if (v04State.vadStream) { v04State.vadStream.getTracks().forEach((t) => t.stop()); v04State.vadStream = null; }
+    v04State.vadSpeaking = false;
+    appendLog("Hands-free mic OFF.");
+    return;
+  }
+  try {
+    if (!appState.connected) {
+      const note = await invoke("connect_session");
+      appendLog(note);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === "suspended") await ctx.resume();
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+
+    const SPEECH_THRESHOLD = 0.016;
+    const SILENCE_MS = 1100;
+    const MIN_SPEECH_MS = 320;
+    let speaking = false;
+    let speechStartMs = 0;
+    let lastVoiceMs = 0;
+    let preRoll = [];
+
+    proc.onaudioprocess = (e) => {
+      if (!v04State.wakeOn || isRecording) return;
+      const samples = e.inputBuffer.getChannelData(0);
+      let sumSq = 0;
+      for (let i = 0; i < samples.length; i += 4) sumSq += samples[i] * samples[i];
+      const rms = Math.sqrt(sumSq / (samples.length / 4));
+      const now = Date.now();
+      const bytes = downsampleTo24kPcm16(samples, ctx.sampleRate);
+
+      if (rms >= SPEECH_THRESHOLD) {
+        lastVoiceMs = now;
+        if (!speaking) {
+          speaking = true;
+          v04State.vadSpeaking = true;
+          speechStartMs = now;
+          window.speechSynthesis?.cancel();
+          setActivity("Listening", true);
+          for (const prev of preRoll) {
+            invoke("send_audio_chunk", { pcm: prev }).catch(() => {});
+          }
+          preRoll = [];
+        }
+        invoke("send_audio_chunk", { pcm: bytes }).catch(() => {});
+      } else if (speaking) {
+        invoke("send_audio_chunk", { pcm: bytes }).catch(() => {});
+        if (now - lastVoiceMs >= SILENCE_MS) {
+          speaking = false;
+          v04State.vadSpeaking = false;
+          if (now - speechStartMs >= MIN_SPEECH_MS) {
+            setActivity("Thinking", true);
+            invoke("send_audio_end").catch((err) => appendLog(`Hands-free audio end: ${err}`));
+          } else {
+            setActivity("Idle", false);
+          }
+        }
+      } else {
+        preRoll.push(bytes);
+        if (preRoll.length > 3) preRoll.shift();
+      }
+    };
+
+    src.connect(proc);
+    proc.connect(ctx.destination);
+    v04State.vadStream = stream;
+    v04State.vadCtx = ctx;
+    v04State.vadProcessor = proc;
+    appendLog("Hands-free voice ON — just speak naturally (auto-sends after a 1s pause).");
+  } catch (err) {
+    appendLog(`Hands-free mic error: ${err.message || err}`);
+    v04State.wakeOn = false;
+    updateLivePillState(v04State.taskBusy);
+    $("btn-wake")?.classList.remove("wake-on");
+  }
+}
+
+function initAutonomousControls() {
+  $("btn-wake")?.addEventListener("click", () => setWakeWord(!v04State.wakeOn));
+  $("btn-compact")?.addEventListener("click", async () => {
+    v04State.compactOn = !v04State.compactOn;
+    document.body.classList.toggle("compact-mode", v04State.compactOn);
+    try {
+      await invoke("set_compact_mode", { compact: v04State.compactOn });
+    } catch (e) {
+      appendLog(`Compact mode error: ${e}`);
+    }
+  });
+  $("btn-compact-stop")?.addEventListener("click", () => enqueueOrDispatch("stop"));
+
+  // Track active task state & drain multitasking taskQueue automatically
+  listen("ff:task", ({ payload }) => {
+    const active = payload?.state === "active" || payload?.state === "running" || payload?.state === "queued";
+    v04State.taskBusy = active;
+    $("btn-compact-stop")?.classList.toggle("hidden", !active);
+    if (!active && v04State.taskQueue.length > 0) {
+      const nextTask = v04State.taskQueue.shift();
+      updateQueuePill();
+      if (nextTask) {
+        appendLog(`Running queued task: ${nextTask}`);
+        invoke("send_request", { text: nextTask }).catch((e) => appendLog(`Queued task failed: ${e}`));
+      }
+    }
+  }).catch(() => {});
+
+  // Auto-enable wake word if saved in settings
+  setTimeout(() => {
+    if (appState.settings?.wake_word_enabled && !v04State.wakeOn) {
+      setWakeWord(true);
+    }
+  }, 600);
+}
+
+initAutonomousControls();
+
+// v0.4.0 3-state live floating pill monitor (idle / listening / acting + Step N)
+function updateStepPill(count, show) {
+  const el = $("step-pill");
+  if (!el) return;
+  el.textContent = `Step ${count}`;
+  el.classList.toggle("hidden", !show || count <= 0);
+}
+function updateLivePillState(active) {
+  document.body.classList.toggle("pill-acting", !!active);
+  document.body.classList.toggle("pill-listening", !active && !!v04State.wakeOn);
+  if (!active) {
+    updateStepPill(0, false);
+  }
+}

@@ -154,6 +154,100 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
     return ("cmd" if mac else "control", key)
 
 
+
+# Instant zero-AI Windows & desktop navigation commands (<5 ms, still gated by SafetyGate).
+_WIN_OS_PHRASES = {
+    "snap_left": r"snap(?:\s+(?:this\s+|the\s+)?window)?\s+left|half\s+screen\s+left",
+    "snap_right": r"snap(?:\s+(?:this\s+|the\s+)?window)?\s+right|half\s+screen\s+right",
+    "maximize": r"maximize(?:\s+(?:this\s+|the\s+)?window)?",
+    "minimize": r"minimize(?:\s+(?:this\s+|the\s+)?window)?",
+    "fullscreen": r"(?:toggle\s+|enter\s+|exit\s+)?full\s*screen",
+    "switch_window": r"switch\s+window|next\s+window|alt\s+tab",
+    "close_window": r"close\s+(?:this\s+|the\s+)?window",
+    "show_desktop": r"show\s+desktop|minimize\s+all(?:\s+windows)?",
+    "next_desktop": r"(?:(?:go|switch)\s+to\s+)?(?:the\s+)?next\s+(?:virtual\s+)?desktop",
+    "prev_desktop": r"(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(?:previous|prev)\s+(?:virtual\s+)?desktop",
+    "new_desktop": r"(?:create\s+|open\s+)?(?:a\s+)?new\s+(?:virtual\s+)?desktop",
+    "volume_up": r"(?:turn\s+(?:the\s+)?)?volume\s+up|louder",
+    "volume_down": r"(?:turn\s+(?:the\s+)?)?volume\s+down|quieter",
+    "mute": r"(?:un)?mute(?:\s+(?:audio|sound|volume))?",
+    "play_pause": r"play\s*/?\s*pause|pause\s+music|resume\s+music|toggle\s+playback",
+    "next_track": r"next\s+(?:track|song)",
+    "prev_track": r"(?:previous|prev)\s+(?:track|song)",
+    "next_tab": r"next\s+tab",
+    "prev_tab": r"(?:previous|prev)\s+tab",
+    "close_tab": r"close\s+(?:this\s+|the\s+)?tab",
+    "reopen_tab": r"reopen\s+(?:closed\s+)?tab",
+    "address_bar": r"(?:focus\s+)?address\s+bar",
+    "zoom_in": r"zoom\s+in",
+    "zoom_out": r"zoom\s+out",
+    "reset_zoom": r"reset\s+zoom",
+    "select_all": r"select\s+all",
+    "copy": r"copy\s+(?:that|this|selection|the\s+selection)",
+    "paste": r"paste(?:\s+(?:here|it|that))?",
+    "cut": r"cut\s+(?:that|this|selection|the\s+selection)",
+    "redo": r"redo(?:\s+(?:that|it|this))?",
+    "save": r"save(?:\s+(?:this\s+|the\s+)?(?:file|document))?",
+    "bold": r"bold(?:\s+(?:that|this|selection|the\s+selection))?",
+    "italic": r"italic(?:ize)?(?:\s+(?:that|this|selection|the\s+selection))?",
+    "underline": r"underline(?:\s+(?:that|this|selection|the\s+selection))?",
+    "open_files": r"open\s+(?:files|explorer|file\s+explorer)",
+    "open_settings": r"open\s+(?:windows\s+)?settings",
+    "screenshot": r"(?:take\s+a\s+)?screenshot|snip\s+screen",
+    "task_manager": r"(?:open\s+)?task\s+manager",
+}
+_WIN_OS = re.compile(
+    "^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _WIN_OS_PHRASES.items()) + ")$",
+    re.I,
+)
+
+
+def _win_os_keys(name: str, platform: str | None) -> tuple[str, ...]:
+    mac = resolve_platform(platform) == "macos"
+    if name == "close_window":
+        return ("cmd", "w") if mac else ("alt", "f4")
+    if name == "switch_window":
+        return ("cmd", "tab") if mac else ("alt", "tab")
+    mapping = {
+        "snap_left": ("cmd", "left"),
+        "snap_right": ("cmd", "right"),
+        "maximize": ("cmd", "up"),
+        "minimize": ("cmd", "down"),
+        "fullscreen": ("f11",),
+        "show_desktop": ("cmd", "d"),
+        "next_desktop": ("control", "cmd", "right"),
+        "prev_desktop": ("control", "cmd", "left"),
+        "new_desktop": ("control", "cmd", "d"),
+        "volume_up": ("volumeup",),
+        "volume_down": ("volumedown",),
+        "mute": ("mute",),
+        "play_pause": ("mediaplaypause",),
+        "next_track": ("medianexttrack",),
+        "prev_track": ("mediaprevtrack",),
+        "next_tab": ("control", "tab"),
+        "prev_tab": ("control", "shift", "tab"),
+        "close_tab": ("cmd" if mac else "control", "w"),
+        "reopen_tab": ("cmd" if mac else "control", "shift", "t"),
+        "address_bar": ("cmd" if mac else "control", "l"),
+        "zoom_in": ("cmd" if mac else "control", "="),
+        "zoom_out": ("cmd" if mac else "control", "-"),
+        "reset_zoom": ("cmd" if mac else "control", "0"),
+        "select_all": ("cmd" if mac else "control", "a"),
+        "copy": ("cmd" if mac else "control", "c"),
+        "paste": ("cmd" if mac else "control", "v"),
+        "cut": ("cmd" if mac else "control", "x"),
+        "redo": ("cmd" if mac else "control", "y"),
+        "save": ("cmd" if mac else "control", "s"),
+        "bold": ("cmd" if mac else "control", "b"),
+        "italic": ("cmd" if mac else "control", "i"),
+        "underline": ("cmd" if mac else "control", "u"),
+        "open_files": ("cmd", "e"),
+        "open_settings": ("cmd", "i"),
+        "screenshot": ("cmd", "shift", "s"),
+        "task_manager": ("control", "shift", "escape"),
+    }
+    return mapping[name]
+
 _REPEAT = re.compile(
     r"^(?:(again|once\s+more|one\s+more\s+time|keep\s+going|keep\s+scrolling|scroll\s+more|more)"
     r"|((?:a\s+)?(?:little|tiny|bit|wee)(?:\s+bit)?\s+more))$",
@@ -275,6 +369,11 @@ def match(
             return None
         return Intent("type", text=body)
 
+    if resolve_platform(platform) == "windows" and not any(q in s for q in "\"'\u201c\u201d\u2018\u00ab\u00bb"):
+        mw_win = _WIN_OS.match(low)
+        if mw_win and mw_win.lastgroup in {"open_files", "open_settings", "task_manager", "new_desktop"}:
+            return Intent("press", keys=_win_os_keys(mw_win.lastgroup, platform))
+
     if verb == "open" and rest:
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
         name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
@@ -336,6 +435,11 @@ def match(
     if m:
         shortcut = "cmd" if resolve_platform(platform) == "macos" else "control"  # ctrl on Windows and Linux
         return Intent("press", keys=(shortcut, "=") if m.group(1) == "in" else (shortcut, "-"))
+
+    if not any(q in s for q in "\"'\u201c\u201d\u2018\u00ab\u00bb"):
+        mw = _WIN_OS.match(low)
+        if mw and mw.lastgroup:
+            return Intent("press", keys=_win_os_keys(mw.lastgroup, platform))
 
     if verb == "press" and rest:
         chord = re.sub(r"^(the\s+)", "", rest, flags=re.I)

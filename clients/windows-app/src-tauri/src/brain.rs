@@ -119,8 +119,23 @@ impl BrainManager {
         if settings.provider.eq_ignore_ascii_case("Demo") {
             cmd.args(["--decider", "local"]);
         }
+        let keys = collect_brain_keys(settings);
         if settings.stt_mode == "whisper-local" {
             cmd.args(["--stt", "whisper-local"]);
+        } else if settings.provider.eq_ignore_ascii_case("Gemini")
+            || (keys.contains_key("GEMINI_API_KEY") && !keys.contains_key("OPENAI_API_KEY"))
+        {
+            let m = settings.model.trim();
+            let stt_spec = if settings.provider.eq_ignore_ascii_case("Gemini") && !m.is_empty() && !m.eq_ignore_ascii_case("demo") {
+                format!("gemini:{m}")
+            } else {
+                "gemini:gemini-3.5-flash-lite".to_string()
+            };
+            cmd.args(["--stt", &stt_spec]);
+        } else if settings.provider.eq_ignore_ascii_case("DeepSeek")
+            && !keys.contains_key("OPENAI_API_KEY")
+        {
+            cmd.args(["--stt", "deepseek:asr"]);
         }
         if !settings.stt_language.trim().is_empty() {
             let lang = settings.stt_language.trim();
@@ -144,12 +159,18 @@ impl BrainManager {
         }
 
         // Inject only the needed Credential Manager secrets into the child env.
-        let keys = collect_brain_keys(settings);
         let key_names: Vec<String> = keys.keys().cloned().collect();
         for (k, v) in &keys {
             cmd.env(k, v);
         }
         cmd.env("FREEFALL_APP_KEYS", key_names.join(","));
+        if settings.unlimited_turns {
+            cmd.env("FREEFALL_UNLIMITED_TURNS", "1");
+            cmd.env("FREEFALL_MAX_SECONDS", "600");
+        }
+        if settings.fast_settle {
+            cmd.env("FREEFALL_FAST_SETTLE", "1");
+        }
         cmd.env("FREEFALL_EXIT_WITH_APP", "1");
         cmd.env("PYTHONUNBUFFERED", "1");
 

@@ -258,6 +258,22 @@ fn set_live_mode(rt: State<'_, AppRuntime>, on: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+
+#[tauri::command]
+fn set_compact_mode(app: AppHandle, compact: bool) -> Result<(), String> {
+    if let Some(pop) = app.get_webview_window("popover") {
+        let size = if compact {
+            tauri::LogicalSize::new(380.0_f64, 72.0_f64)
+        } else {
+            tauri::LogicalSize::new(420.0_f64, 660.0_f64)
+        };
+        pop.set_size(tauri::Size::Logical(size))
+            .map_err(|e| format!("failed to resize window: {e}"))?;
+        let _ = pop.set_always_on_top(compact);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn clear_drawings(rt: State<'_, AppRuntime>) -> Result<(), String> {
     rt.session
@@ -463,6 +479,7 @@ pub fn run() {
             reply_confirm,
             stop_session,
             set_live_mode,
+            set_compact_mode,
             clear_drawings,
             save_app_note,
             remove_app_note,

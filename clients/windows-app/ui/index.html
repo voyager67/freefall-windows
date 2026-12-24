@@ -14,9 +14,14 @@
         <span class="dot" id="conn-dot"></span>
         <span class="title">Freefall</span>
         <span class="pill" id="activity-pill">Idle</span>
+        <span class="pill step-pill hidden" id="step-pill" title="Live autonomous step monitor">Step 0</span>
+        <span class="pill hidden" id="queue-pill" title="Queued follow-up tasks">0 queued</span>
       </div>
       <div class="top-actions">
+        <button id="btn-wake" class="chip" title="Hands-free wake word (Hey Freefall)">Wake</button>
         <button id="btn-live" class="chip" title="Toggle Live voice + screen session">Live</button>
+        <button id="btn-compact-stop" class="chip danger-chip hidden" title="Stop active task">Stop</button>
+        <button id="btn-compact" class="icon-btn" title="Toggle compact floating pill">▬</button>
         <button id="btn-clear-draw" class="icon-btn" title="Clear drawings (Esc)">🧹</button>
         <button id="btn-reconnect" class="icon-btn" title="Reconnect brain">↻</button>
       </div>
@@ -195,6 +200,10 @@
         <input type="checkbox" id="set-speak" />
         <span>Speak replies aloud (Windows TTS, offline)</span>
       </label>
+      <label class="toggle-inline">
+        <input type="checkbox" id="set-wake-word" />
+        <span>Hands-free wake word (&quot;Hey Freefall&quot;) + voice confirm (&quot;Yes&quot;/&quot;No&quot;)</span>
+      </label>
       <label class="field">
         <span>Speech-to-Text</span>
         <select id="set-stt-mode">
@@ -246,7 +255,15 @@
       </label>
       <label class="toggle-inline">
         <input type="checkbox" id="set-live-duplex" />
-        <span>Full-duplex Live voice (v0.3 beta — speak &amp; interrupt simultaneously)</span>
+        <span>Full-duplex Live voice (speak &amp; interrupt simultaneously)</span>
+      </label>
+      <label class="toggle-inline">
+        <input type="checkbox" id="set-unlimited-turns" />
+        <span>Unlimited autonomous turns (no 6-turn cap; Esc twice still stops anytime)</span>
+      </label>
+      <label class="toggle-inline">
+        <input type="checkbox" id="set-fast-settle" />
+        <span>Fast / game settle mode (150 ms settle for rapid multi-step actions)</span>
       </label>
       <div class="muted small" id="brain-log-path"></div>
       <div class="row gap" style="margin-top:8px;">
