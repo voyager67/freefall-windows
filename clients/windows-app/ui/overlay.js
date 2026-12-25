@@ -190,6 +190,31 @@ function render(now) {
 
     const n = (d.nums || []).map(toCss);
     switch (d.kind) {
+      case "badges":
+        if (Array.isArray(d.badges)) {
+          ctx.font = "700 11px 'Segoe UI', sans-serif";
+          for (const b of d.badges.slice(0, 48)) {
+            const bx = toCss(b.x);
+            const by = toCss(b.y);
+            const label = String(b.id);
+            const bw = Math.max(20, ctx.measureText(label).width + 10);
+            const bh = 18;
+            ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+            ctx.strokeStyle = "#f97316";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect(bx - bw / 2, by - bh / 2, bw, bh, 5);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = "#ffffff";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(label, bx, by + 0.5);
+          }
+          ctx.textAlign = "start";
+          ctx.textBaseline = "alphabetic";
+        }
+        break;
       case "box":
         if (n.length >= 4) {
           ctx.beginPath();

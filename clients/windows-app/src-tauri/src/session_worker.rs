@@ -437,7 +437,7 @@ fn open_session(
         requested_mode
     };
 
-    let mut cfg = ClientConfig::new("freefall-windows/0.3.0-beta.1");
+    let mut cfg = ClientConfig::new("freefall-windows/0.5.0-beta.1");
     cfg.mode = effective_mode;
     cfg.drive_consent = settings.drive_consent;
     cfg.enable_draw = true;

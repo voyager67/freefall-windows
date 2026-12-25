@@ -60,6 +60,7 @@ from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
+from .action_journal import ActionJournal, OscillationDetector
 from .planner import StepScratchpad
 from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
@@ -526,6 +527,8 @@ class Brain:
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
+        self._oscillation = OscillationDetector()
+        self.action_journal = ActionJournal()
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -2060,6 +2063,16 @@ class Brain:
                 "the task. Do something different, or say what is blocking you. The same actions again will be "
                 "skipped."
             )
+            return False
+        verdict = self._oscillation.observe(acts, screen_changed=moved)
+        if verdict.level in (1, 2):
+            self.feedback.append(verdict.hint)
+            self._log("oscillation_warn", level=verdict.level, hint=verdict.hint[:200])
+        elif verdict.level >= 3:
+            result.status = "stuck"
+            result.error = verdict.hint[:300]
+            self._log("oscillation_stuck", error=result.error)
+            return True
         return False
 
     async def _replan_watch(self, request_t: float) -> None:

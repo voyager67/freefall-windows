@@ -182,6 +182,7 @@ fn send(records: &[Record]) -> usize {
     if inputs.is_empty() {
         return records.len();
     }
+    let _guard = monitor::SyntheticGuard::arm();
     // SAFETY: a slice of fully initialized INPUT records.
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) as usize }
 }

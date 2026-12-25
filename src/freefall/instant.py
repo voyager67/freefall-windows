@@ -73,6 +73,10 @@ _ANOTHER_PAGE = re.compile(r"^(?:another|one\s+more|next)\s+(?:full\s+)?(?:page|
 _TAB = re.compile(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$", re.I)
 _ZOOM = re.compile(r"^zoom\s+(in|out)$", re.I)
 _CLICK = re.compile(r"^(?:(double|right)[\s-]+)?click(?:\s+(?:here|there|it|that))?$", re.I)
+MAX_BADGE_INDEX = 48
+_CLICK_NUM = re.compile(r"^(?:click|press|tap|select|number)\s+#?(\d{1,2})$", re.I)
+_FOCUS_NUM = re.compile(r"^focus\s+#?(\d{1,2})$", re.I)
+_CLEAR_DRAW = re.compile(r"^(?:hide|clear)\s+(?:the\s+)?(?:numbers|badges|drawings|annotations)$", re.I)
 # Common app shortcuts, English and Spanish, by exact phrasing only: anything
 # longer ("find Jev on this page", "go back to the inbox") goes to the model.
 # Each is one key chord, so nothing is typed and no text field is involved.
@@ -270,6 +274,7 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+    element_id: int = 0  # press_el / focus_el: 1..48 numbered UIA badge index
 
 
 def _quoted(s: str) -> str | None:
@@ -452,6 +457,21 @@ def match(
             return None
         return Intent("press", keys=tuple(keys))
 
+    if _CLEAR_DRAW.match(low):
+        return Intent("clear_draw")
+
+    m = _CLICK_NUM.match(low)
+    if m:
+        idx = int(m.group(1))
+        if 1 <= idx <= MAX_BADGE_INDEX:
+            return Intent("press_el", element_id=idx)
+
+    m = _FOCUS_NUM.match(low)
+    if m:
+        idx = int(m.group(1))
+        if 1 <= idx <= MAX_BADGE_INDEX:
+            return Intent("focus_el", element_id=idx)
+
     m = _CLICK.match(low)
     if m:
         modifier = m.group(1)
@@ -516,6 +536,12 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         if intent.count == 2:
             return [f"double {x} {y}"]
         return [f"click {x} {y}" + (" right" if intent.button == "right" else "")]
+    if k == "press_el":
+        return [f"press #{intent.element_id}"]
+    if k == "focus_el":
+        return [f"focus #{intent.element_id}"]
+    if k == "clear_draw":
+        return ["clear"]
     raise InstantError(f"unknown instant command {k!r}")
 
 

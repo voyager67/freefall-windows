@@ -110,14 +110,24 @@ async function stopMic(sendEnd = true) {
 }
 
 let playbackCtx = null;
+let playbackGain = null;
 let nextPlayTime = 0;
 
 function stopVoiceOut() {
   if (playbackCtx) {
     playbackCtx.close().catch(() => {});
     playbackCtx = null;
+    playbackGain = null;
     nextPlayTime = 0;
   }
+}
+
+function duckVoiceOut(ducked) {
+  if (!playbackCtx || !playbackGain) return;
+  try {
+    const target = ducked ? 0.15 : 1.0;
+    playbackGain.gain.setTargetAtTime(target, playbackCtx.currentTime, 0.03);
+  } catch (_) {}
 }
 
 function playVoiceOutPcm(bytes) {
@@ -125,6 +135,9 @@ function playVoiceOutPcm(bytes) {
   try {
     if (!playbackCtx) {
       playbackCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+      playbackGain = playbackCtx.createGain();
+      playbackGain.gain.value = 1.0;
+      playbackGain.connect(playbackCtx.destination);
       nextPlayTime = playbackCtx.currentTime;
     }
     if (playbackCtx.state === "suspended") {
@@ -140,7 +153,7 @@ function playVoiceOutPcm(bytes) {
     }
     const src = playbackCtx.createBufferSource();
     src.buffer = buf;
-    src.connect(playbackCtx.destination);
+    src.connect(playbackGain || playbackCtx.destination);
     const startAt = Math.max(playbackCtx.currentTime, nextPlayTime);
     src.start(startAt);
     nextPlayTime = startAt + buf.duration;
@@ -944,6 +957,9 @@ async function setWakeWord(on) {
     if (v04State.vadCtx) { await v04State.vadCtx.close().catch(() => {}); v04State.vadCtx = null; }
     if (v04State.vadStream) { v04State.vadStream.getTracks().forEach((t) => t.stop()); v04State.vadStream = null; }
     v04State.vadSpeaking = false;
+    showMicMeter(false);
+    document.body.classList.remove("pill-holding");
+    duckVoiceOut(false);
     appendLog("Hands-free mic OFF.");
     return;
   }
@@ -959,35 +975,64 @@ async function setWakeWord(on) {
     const src = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(4096, 1, 1);
 
-    const SPEECH_THRESHOLD = 0.016;
-    const SILENCE_MS = 1100;
-    const MIN_SPEECH_MS = 320;
+    // v0.5.0-beta.1: Adaptive Noise-Floor VAD + Held Interjection + Backchannel Ducking
+    const vad = new AdaptiveRoomVad();
+    const SILENCE_MS = 950;
+    const MIN_SPEECH_MS = 220;
     let speaking = false;
+    let interjected = false;
     let speechStartMs = 0;
     let lastVoiceMs = 0;
     let preRoll = [];
 
+    showMicMeter(true);
     proc.onaudioprocess = (e) => {
       if (!v04State.wakeOn || isRecording) return;
       const samples = e.inputBuffer.getChannelData(0);
       let sumSq = 0;
-      for (let i = 0; i < samples.length; i += 4) sumSq += samples[i] * samples[i];
+      let peak = 0;
+      for (let i = 0; i < samples.length; i += 4) {
+        const v = samples[i];
+        sumSq += v * v;
+        const a = Math.abs(v);
+        if (a > peak) peak = a;
+      }
       const rms = Math.sqrt(sumSq / (samples.length / 4));
       const now = Date.now();
       const bytes = downsampleTo24kPcm16(samples, ctx.sampleRate);
+      const { voiced, floor } = vad.observe(rms, peak, speaking);
+      updateMicMeter(rms, floor);
 
-      if (rms >= SPEECH_THRESHOLD) {
+      if (voiced) {
         lastVoiceMs = now;
         if (!speaking) {
           speaking = true;
+          interjected = false;
           v04State.vadSpeaking = true;
           speechStartMs = now;
-          window.speechSynthesis?.cancel();
-          setActivity("Listening", true);
+          // Soft-duck playback immediately without killing active task on a 1-frame cough
+          duckVoiceOut(true);
+          if (v04State.taskBusy) {
+            document.body.classList.add("pill-holding");
+            setActivity("Listening (hold)", true);
+          } else {
+            window.speechSynthesis?.cancel();
+            setActivity("Listening", true);
+          }
           for (const prev of preRoll) {
             invoke("send_audio_chunk", { pcm: prev }).catch(() => {});
           }
           preRoll = [];
+        } else if (!interjected && v04State.taskBusy && now - speechStartMs >= MIN_SPEECH_MS) {
+          // Sustained voiced speech >= 220ms while acting -> confirmed mid-task interjection
+          interjected = true;
+          document.body.classList.remove("pill-holding");
+          window.speechSynthesis?.cancel();
+          stopVoiceOut();
+          if (!appState.liveOn) {
+            invoke("stop_session").catch(() => {});
+          }
+          setActivity("Listening", true);
         }
         invoke("send_audio_chunk", { pcm: bytes }).catch(() => {});
       } else if (speaking) {
@@ -995,16 +1040,18 @@ async function setWakeWord(on) {
         if (now - lastVoiceMs >= SILENCE_MS) {
           speaking = false;
           v04State.vadSpeaking = false;
+          document.body.classList.remove("pill-holding");
+          duckVoiceOut(false);
           if (now - speechStartMs >= MIN_SPEECH_MS) {
             setActivity("Thinking", true);
             invoke("send_audio_end").catch((err) => appendLog(`Hands-free audio end: ${err}`));
           } else {
-            setActivity("Idle", false);
+            setActivity(v04State.taskBusy ? "Working" : "Idle", !!v04State.taskBusy);
           }
         }
       } else {
         preRoll.push(bytes);
-        if (preRoll.length > 3) preRoll.shift();
+        if (preRoll.length > 4) preRoll.shift();
       }
     };
 
@@ -1072,5 +1119,48 @@ function updateLivePillState(active) {
   document.body.classList.toggle("pill-listening", !active && !!v04State.wakeOn);
   if (!active) {
     updateStepPill(0, false);
+  }
+}
+
+// v0.5.0-beta.1: Adaptive noise-floor VAD (3s rolling floor, 7th-quietest sample, keystroke peak guard)
+class AdaptiveRoomVad {
+  constructor() {
+    this.ring = [];
+    this.maxFrames = 36; // ~3.0s at 4096 samples / 48 kHz
+    this.floor = 0.004;
+  }
+  observe(rms, peak, isSpeaking) {
+    if (!isSpeaking) {
+      this.ring.push(rms);
+      if (this.ring.length > this.maxFrames) this.ring.shift();
+      if (this.ring.length >= 7) {
+        const sorted = [...this.ring].sort((a, b) => a - b);
+        this.floor = Math.min(0.035, Math.max(0.002, sorted[6]));
+      }
+    }
+    const onset = Math.max(0.010, this.floor * 2.8 + 0.004);
+    const keep = Math.max(0.007, this.floor * 2.0 + 0.002);
+    // Reject sharp single-frame keyboard clacks (high crest factor during idle onset)
+    const keystrokeSpike = !isSpeaking && peak > 0.25 && rms < onset * 1.45;
+    const voiced = isSpeaking ? rms >= keep : (rms >= onset && !keystrokeSpike);
+    return { voiced, floor: this.floor, threshold: isSpeaking ? keep : onset };
+  }
+}
+
+function showMicMeter(show) {
+  const el = $("mic-meter");
+  if (!el) return;
+  el.classList.toggle("hidden", !show);
+}
+
+function updateMicMeter(rms, floor) {
+  const el = $("mic-meter");
+  if (!el || el.classList.contains("hidden")) return;
+  const bars = el.children;
+  const level = Math.max(0, Math.min(1, (rms - floor * 0.8) / 0.06));
+  const weights = [0.6, 0.85, 1.0, 0.8, 0.55];
+  for (let i = 0; i < bars.length; i++) {
+    const h = Math.round(3 + level * 11 * weights[i]);
+    bars[i].style.height = `${h}px`;
   }
 }

@@ -10,7 +10,7 @@
 *Voice + screen AI desktop agent built with Rust, Tauri v2, and native Win32 APIs. Zero Electron bloat. Works with Gemini, OpenAI, Claude, DeepSeek, OpenRouter & 100% free local Ollama.*
 
 <p>
-<a href="https://github.com/voyager67/freefall-windows/releases/tag/v0.4.0-beta.1">
+<a href="https://github.com/voyager67/freefall-windows/releases/tag/v0.5.0-beta.1">
 <img src="https://img.shields.io/github/v/release/voyager67/freefall-windows?include_prereleases&style=for-the-badge&color=ff6b00&logo=github" alt="Latest Release" />
 </a>
 <a href="https://github.com/voyager67/freefall-windows/actions/workflows/windows-desktop.yml">
@@ -26,9 +26,9 @@
 </p>
 
 <p>
-<a href="https://github.com/voyager67/freefall-windows/releases/tag/v0.4.0-beta.1"><b>⬇️ Download v0.4.0-beta.1</b></a>
+<a href="https://github.com/voyager67/freefall-windows/releases/tag/v0.5.0-beta.1"><b>⬇️ Download v0.5.0-beta.1</b></a>
 &nbsp;·&nbsp;
-<a href="#-whats-new-in-v040-beta1"><b>✨ What's New</b></a>
+<a href="#-whats-new-in-v050-beta1"><b>✨ What's New</b></a>
 &nbsp;·&nbsp;
 <a href="#-quick-start"><b>⚡ Quick Start</b></a>
 &nbsp;·&nbsp;
@@ -45,7 +45,17 @@ https://github.com/user-attachments/assets/fc8f3cef-9fab-4e0d-88ab-1d7a57c70ee1
 
 > *"Open Chrome, go to youtube.com and search for lofi beats, snap it left, and then open Notepad and type Built with Freefall v0.4 hands-free on Windows"* — Freefall chains multi-app tasks hands-free with **150 ms** fast settle, live **`Step N`** tracking, queued task handoff, and zero mid-task popups (**1.5× speed**).
 
-## ✨ What's New in `v0.4.0-beta.1`
+## ✨ What's New in `v0.5.0-beta.1` (Live Talk-While-Acting & Autonomy Upgrade)
+
+- **Adaptive Noise-Floor VAD + Held Interjection** — 3-second rolling ambient noise-floor calibration (7th-quietest frame) with keystroke-spike filtering and 280 ms pre-roll. Speak *while* Freefall is acting: audio smoothly ducks to 15% on onset (ignoring brief coughs) and immediately steers or interrupts the active task once sustained speech (`>= 220 ms`) is confirmed.
+- **Live 5-Bar Mic Level Meter & Amber Hold Glow** — real-time microphone activity bars right inside the topbar and compact floating pill so you see Freefall hearing you live while it works.
+- **Speculative Completion Audio Gate (`CompletionAudioGate`)** — bounded 2.5 s / 256 KiB buffer in Live Duplex mode so the assistant never speaks *"Done!"* before an `act()` call finishes, with instant purge on barge-in or spoken `"stop"`.
+- **3-Level A-B-A-B Oscillation Reflection (`OscillationDetector`)** — catches two-step ping-pong loops across turns (not just identical repeats) with escalating self-healing strategy pivot hints before cleanly stopping as stuck.
+- **128-Entry LIFO Deterministic `ActionJournal`** — records reversible actions (`scroll`, `type`, `zoom`, `snap`, `tab`, `media`) for zero-LLM undo synthesis.
+- **Zero-API-Key Numbered Badges (`click 1..48`, `focus N`, `hide numbers`)** — deterministic UIA element-index commands plus high-contrast `[1..48]` overlay badge rendering (`overlay.js`).
+- **Windows 11 Input & Takeover Hardening** — `LLMHF_INJECTED` vs `LLMHF_LOWER_IL_INJECTED` same-IL synthetic guard fixes Windows 11 scroll/touchpad false self-takeovers; gamepad VKs (`0xC3–0xDA`) filtered out so controller drift never interrupts typing.
+
+### Earlier Release (`v0.4.0-beta.1`)
 
 - 🎙️ **Hands-Free Voice Control (`Wake` + Auto-STT)** — Native WebAudio Voice Activity Detection (VAD) mic loop with 300 ms pre-roll, automatic send on pause, instant barge-in, Talk-Back ON by default, and automatic Speech-to-Text routing for **Gemini**, **OpenAI**, **DeepSeek**, and **local Whisper**.
 - ⚡ **38 Instant `<5 ms` Zero-AI Windows Commands** — Snap left/right, maximize/minimize/fullscreen, switch/close window, show desktop, virtual desktops (`next/previous/new desktop`), tabs & zoom (`next/previous/close/reopen tab`, `address bar`, `zoom in/out/reset`), editing (`select all`, `copy`, `paste`, `cut`, `undo`, `redo`, `save`, `bold`, `italic`, `underline`), quick actions (`open files`, `open settings`, `take a screenshot`, `open task manager`), continuous scrolling, and media keys (`volume up/down`, `mute`, `play/pause`, `next/previous track`).
@@ -55,7 +65,7 @@ https://github.com/user-attachments/assets/fc8f3cef-9fab-4e0d-88ab-1d7a57c70ee1
 
 ## 🖥️ Full Feature Comparison
 
-| Feature | macOS Freefall | **Freefall for Windows `v0.4.0-beta.1`** |
+| Feature | macOS Freefall | **Freefall for Windows `v0.5.0-beta.1`** |
 | ----- | ----- | ----- |
 | 🪟 Floating Tray App + Compact Pill | SwiftUI / AppKit | **Rust + Tauri v2 (`380×72` 3-state pill)** |
 | 🎯 Click-Through Screen Highlight Overlay (`x-draw`) | Cocoa Overlay | **Transparent Win32 Click-Through Overlay** |
@@ -71,7 +81,7 @@ https://github.com/user-attachments/assets/fc8f3cef-9fab-4e0d-88ab-1d7a57c70ee1
 
 ### Option 1: Pre-Built Windows App *(Recommended — No Rust Needed)*
 
-1. Download **`freefall-desktop.exe`** (or **`freefall-windows-x64.zip`**) from [**Releases**](https://github.com/voyager67/freefall-windows/releases/tag/v0.4.0-beta.1).
+1. Download **`freefall-desktop.exe`** (or **`freefall-windows-x64.zip`**) from [**Releases**](https://github.com/voyager67/freefall-windows/releases/tag/v0.5.0-beta.1).
 2. Make sure [**Python 3.11+**](https://www.python.org/downloads/) is installed, then install the Freefall brain once in PowerShell:
 
    ```powershell
@@ -120,7 +130,8 @@ Freefall is designed so **you are always in physical control**:
 
 ## 📦 Release History
 
-- **[`v0.4.0-beta.1`](https://github.com/voyager67/freefall-windows/releases/tag/v0.4.0-beta.1)** — Hands-free VAD voice, auto-STT (Gemini/OpenAI/DeepSeek/Whisper), 38 instant Windows commands, upfront autonomous permissions, unlimited turns + `150 ms` fast settle, `StepScratchpad` + `TaskQueue`, and 3-state floating pill.
+- **[`v0.5.0-beta.1`](https://github.com/voyager67/freefall-windows/releases/tag/v0.5.0-beta.1)** — Live talk-while-acting upgrade: adaptive noise-floor VAD, held interjection & audio ducking, live 5-bar mic meter, `CompletionAudioGate`, A-B-A-B oscillation reflection, 128-entry LIFO `ActionJournal`, zero-LLM numbered badge commands (`click 1..48`), and Windows 11 takeover hook hardening.
+- **[`v0.4.0-beta.1`](https://github.com/voyager67/freefall-windows/releases/tag/v0.5.0-beta.1)** — Hands-free VAD voice, auto-STT (Gemini/OpenAI/DeepSeek/Whisper), 38 instant Windows commands, upfront autonomous permissions, unlimited turns + `150 ms` fast settle, `StepScratchpad` + `TaskQueue`, and 3-state floating pill.
 - **[`v0.3.0-beta.1`](https://github.com/voyager67/freefall-windows/releases/tag/v0.3.0-beta.1)** — Initial native Windows 10/11 Tauri v2 + Rust desktop release with `WGC` capture, `UI Automation`, `SendInput`, click-through overlay, Windows Credential Manager, and HMAC-SHA256 brain lock.
 
 ## 🤝 Attribution & License

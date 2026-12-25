@@ -27,6 +27,16 @@ pub const WM_XBUTTONDOWN: u32 = 0x020B;
 pub const WM_XBUTTONUP: u32 = 0x020C;
 pub const WM_MOUSEHWHEEL: u32 = 0x020E;
 pub const VK_ESCAPE: u32 = 0x1B;
+pub const LLMHF_INJECTED: u32 = 0x0000_0001;
+pub const LLMHF_LOWER_IL_INJECTED: u32 = 0x0000_0002;
+pub const VK_GAMEPAD_FIRST: u32 = 0xC3;
+pub const VK_GAMEPAD_LAST: u32 = 0xDA;
+
+/// Gamepad virtual-key codes (0xC3..=0xDA): ignored by takeover hooks so
+/// controller drift never interrupts desktop typing or acting.
+pub fn is_gamepad_vk(vk: u32) -> bool {
+    (VK_GAMEPAD_FIRST..=VK_GAMEPAD_LAST).contains(&vk)
+}
 
 /// What a GetMessageW return value means for a message loop: a message to
 /// dispatch (non-zero), WM_QUIT (0), or an error (-1). Treating -1 as a
@@ -70,6 +80,9 @@ pub fn counts_as_user_input(e: &UserEvent) -> bool {
 
 /// KBDLLHOOKSTRUCT fields to an event. `extra` is dwExtraInfo.
 pub fn keyboard(wparam: u32, vk: u32, extra: usize, t: f64) -> Option<UserEvent> {
+    if is_gamepad_vk(vk) {
+        return None;
+    }
     let kind = match wparam {
         WM_KEYDOWN | WM_SYSKEYDOWN => UserEventKind::KeyDown {
             escape: vk == VK_ESCAPE,
@@ -86,6 +99,22 @@ pub fn keyboard(wparam: u32, vk: u32, extra: usize, t: f64) -> Option<UserEvent>
 
 /// MSLLHOOKSTRUCT fields to an event. `extra` is dwExtraInfo.
 pub fn mouse(wparam: u32, extra: usize, t: f64) -> Option<UserEvent> {
+    mouse_with_flags(wparam, 0, extra, false, t)
+}
+
+/// Windows 11-safe MSLLHOOKSTRUCT classifier.
+/// Some Win11 precision touchpad / scroll drivers strip `dwExtraInfo` on
+/// synthetic wheel/mouse events while preserving `LLMHF_INJECTED` (same IL).
+/// `LLMHF_LOWER_IL_INJECTED` ALWAYS counts as external/user takeover; same-IL
+/// `LLMHF_INJECTED` during our armed SendInput window is tagged as ours so it
+/// never causes a false self-takeover.
+pub fn mouse_with_flags(
+    wparam: u32,
+    flags: u32,
+    extra: usize,
+    synthetic_active: bool,
+    t: f64,
+) -> Option<UserEvent> {
     let kind = match wparam {
         WM_MOUSEMOVE => UserEventKind::MouseMove,
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => UserEventKind::MouseDown,
@@ -93,11 +122,16 @@ pub fn mouse(wparam: u32, extra: usize, t: f64) -> Option<UserEvent> {
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => UserEventKind::Scroll,
         _ => return None,
     };
-    Some(UserEvent {
-        kind,
-        tag: extra as i64,
-        t,
-    })
+    let lower_il = (flags & LLMHF_LOWER_IL_INJECTED) != 0;
+    let same_il_injected = (flags & LLMHF_INJECTED) != 0 && !lower_il;
+    let tag = if lower_il {
+        0
+    } else if extra as i64 == freefall_client_core::safety::EVENT_TAG || (synthetic_active && same_il_injected) {
+        freefall_client_core::safety::EVENT_TAG
+    } else {
+        extra as i64
+    };
+    Some(UserEvent { kind, tag, t })
 }
 
 #[cfg(test)]
@@ -164,5 +198,28 @@ mod tests {
         assert!(!user(keyboard(WM_KEYUP, 0x10, 0, 0.0)));
         assert!(!user(mouse(WM_LBUTTONUP, 0, 0.0)));
         assert!(!user(mouse(WM_MOUSEMOVE, 0, 0.0)));
+    }
+
+    #[test]
+    fn win11_injected_mouse_and_gamepad_vk_handling() {
+        // Gamepad VKs never trigger takeover.
+        assert!(keyboard(WM_KEYDOWN, VK_GAMEPAD_FIRST, 0, 0.0).is_none());
+        assert!(keyboard(WM_KEYDOWN, VK_GAMEPAD_LAST, 0, 0.0).is_none());
+        // Same-IL injected scroll during armed SendInput is ignored even if dwExtraInfo was stripped.
+        let ev = mouse_with_flags(WM_MOUSEWHEEL, LLMHF_INJECTED, 0, true, 1.0).unwrap();
+        assert!(!counts_as_user_input(&ev));
+        // Lower-IL injected scroll ALWAYS counts as takeover, even while armed.
+        let low_il = mouse_with_flags(
+            WM_MOUSEWHEEL,
+            LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED,
+            EXTRA_INFO,
+            true,
+            1.0,
+        )
+        .unwrap();
+        assert!(counts_as_user_input(&low_il));
+        // Unarmed same-IL injected event without our tag counts as external takeover.
+        let ext = mouse_with_flags(WM_MOUSEWHEEL, LLMHF_INJECTED, 0, false, 1.0).unwrap();
+        assert!(counts_as_user_input(&ext));
     }
 }

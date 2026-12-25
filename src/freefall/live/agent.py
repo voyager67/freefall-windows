@@ -27,6 +27,7 @@ from PIL import Image, ImageChops
 
 from .. import draw
 from ..audio.utterance import is_stop
+from ..brain.action_journal import CompletionAudioGate
 from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
 from ..types import Frame, ToolSpec
@@ -313,6 +314,16 @@ class LiveAgent:
         # Set by a spoken "stop" until the user speaks again: the agent's
         # voice is dropped and its tool calls (duplex ones come late) refused.
         self.heard_stop = False
+        # Holds speculative live TTS while `act` is in-flight so the agent
+        # never announces completion before an action actually finishes.
+        self.audio_gate = CompletionAudioGate()
+
+    def _audio_gate(self) -> CompletionAudioGate:
+        gate = getattr(self, "audio_gate", None)
+        if gate is None:
+            gate = CompletionAudioGate()
+            self.audio_gate = gate
+        return gate
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -494,13 +505,19 @@ class LiveAgent:
         elif ev.kind == "transcript_out":
             if self.heard_stop:
                 return
-            self.agent_text += ev.text
-            await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
+            held, texts = self._audio_gate().push_transcript(ev.text)
+            if not held:
+                for chunk in texts:
+                    self.agent_text += chunk
+                await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
         elif ev.kind == "audio_out":
             if self.speak and not self.heard_stop:
-                now = s.clock.now()
-                self.playing_until = max(now, self.playing_until) + len(ev.audio) / 2 / OUT_RATE
-                await s.emit_media(3, ev.audio)
+                held, chunks = self._audio_gate().push_audio(ev.audio)
+                if not held:
+                    for pcm_chunk in chunks:
+                        now = s.clock.now()
+                        self.playing_until = max(now, self.playing_until) + len(pcm_chunk) / 2 / OUT_RATE
+                        await s.emit_media(3, pcm_chunk)
         elif ev.kind == "activity":
             self.metrics.speech_events.append((s.clock.now(), ev.active))
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
@@ -537,6 +554,7 @@ class LiveAgent:
             if not task.done():
                 self._barged.add(cid)
                 task.cancel()
+        self._audio_gate().drop()
         if s.clock.now() < self.playing_until + PLAYBACK_SLACK_S:
             self.playing_until = NOT_PLAYING
             self.agent_text = ""
@@ -550,6 +568,7 @@ class LiveAgent:
         voice, and refuse its tool calls until the user speaks again."""
         s = self.s
         self.heard_stop = True
+        self._audio_gate().drop()
         self.playing_until = NOT_PLAYING
         self.agent_text = ""
         self.trace.append({"t": round(s.clock.now(), 3), "spoken_stop": True})
@@ -684,28 +703,42 @@ class LiveAgent:
         async with self.act_lock:
             if self.denials != denials:
                 return {"ok": False, "done": done, "error": QUEUED_AFTER_DENY}
-            # One turn for the whole batch: a typed request, an instant
-            # command or a delegated task cannot start between two lines
-            # (while the next target is looked up) and act in the middle.
-            with self.s.live_turn() as held:
-                if not held:
-                    return {
-                        "ok": False,
-                        "done": done,
-                        "error": "busy: another action is running (task stop to cancel it)",
-                    }
-                for line in batch:
-                    resolved, err = await self._resolve_line(line.strip())
-                    if err:
-                        return {"ok": False, "done": done, "error": err}
-                    out = await self.s.live_act([resolved])
-                    status = out[-1] if out else "no result"
-                    done.append(status)
-                    self.last_act_t = self.s.clock.now()
-                    if act_failed(status):
-                        if act_denied(status):
-                            self.denials += 1
-                        return {"ok": False, "done": done, "error": status}
+            self._audio_gate().begin_action()
+            try:
+                # One turn for the whole batch: a typed request, an instant
+                # command or a delegated task cannot start between two lines
+                # (while the next target is looked up) and act in the middle.
+                with self.s.live_turn() as held:
+                    if not held:
+                        return {
+                            "ok": False,
+                            "done": done,
+                            "error": "busy: another action is running (task stop to cancel it)",
+                        }
+                    for line in batch:
+                        resolved, err = await self._resolve_line(line.strip())
+                        if err:
+                            return {"ok": False, "done": done, "error": err}
+                        out = await self.s.live_act([resolved])
+                        status = out[-1] if out else "no result"
+                        done.append(status)
+                        self.last_act_t = self.s.clock.now()
+                        if act_failed(status):
+                            if act_denied(status):
+                                self.denials += 1
+                            return {"ok": False, "done": done, "error": status}
+            finally:
+                flushed_audio, flushed_texts = self._audio_gate().end_action()
+                if not getattr(self, "heard_stop", False):
+                    if flushed_texts:
+                        for chunk in flushed_texts:
+                            self.agent_text += chunk
+                        await self.s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
+                    if getattr(self, "speak", False) and flushed_audio:
+                        for pcm_chunk in flushed_audio:
+                            now = self.s.clock.now()
+                            self.playing_until = max(now, self.playing_until) + len(pcm_chunk) / 2 / OUT_RATE
+                            await self.s.emit_media(3, pcm_chunk)
         return {"ok": True, "done": done}
 
     async def tool_draw(self, lines: list[str] | str = ()) -> dict:

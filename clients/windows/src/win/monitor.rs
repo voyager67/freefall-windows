@@ -33,6 +33,24 @@ fn now() -> f64 {
 /// typed characters to stop a long line at once (`keys::TypingWatch`); the
 /// events still go to the session, which decides Esc twice or a takeover.
 static USER_INPUT: AtomicU64 = AtomicU64::new(0);
+/// Armed during WinInput::send() so same-IL injected mouse/wheel events whose
+/// dwExtraInfo was stripped by Windows 11 drivers do not trigger self-takeover.
+static SYNTHETIC_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub struct SyntheticGuard;
+
+impl SyntheticGuard {
+    pub fn arm() -> Self {
+        SYNTHETIC_ACTIVE.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for SyntheticGuard {
+    fn drop(&mut self) {
+        SYNTHETIC_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
 
 /// The user-input count; `u64::MAX` once the hooks are lost (Esc twice can
 /// no longer be seen, so typing stops).
@@ -71,7 +89,13 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to an MSLLHOOKSTRUCT.
         let m = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        forward(hooks::mouse(wparam.0 as u32, m.dwExtraInfo, now()));
+        forward(hooks::mouse_with_flags(
+            wparam.0 as u32,
+            m.flags,
+            m.dwExtraInfo,
+            SYNTHETIC_ACTIVE.load(Ordering::SeqCst),
+            now(),
+        ));
     }
     // SAFETY: as above.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
