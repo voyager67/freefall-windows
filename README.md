@@ -125,7 +125,7 @@ Freefall is designed so **you are always in physical control**:
 
 ## 🤝 Attribution & License
 
-Built as a native Windows 10/11 port of [**walidboulanouar/freefall**](https://github.com/walidboulanouar/freefall) (MIT), with clean-room MIT implementations inspired by ideas from [`RandoTechNerd/Bubbl`](https://github.com/RandoTechNerd/Bubbl), [`saadkamal/opensky`](https://github.com/saadkamal/opensky), [`lymvista/DeskDive`](https://github.com/lymvista/DeskDive), [`web-casa/divemakeup`](https://github.com/web-casa/divemakeup), [`simular-ai/agent-s`](https://github.com/simular-ai/agent-s), [`Jeomon/Windows-Use`](https://github.com/Jeomon/Windows-Use), and [`colonelpanic8/freefall`](https://github.com/colonelpanic8/freefall).
+Built as a native Windows 10/11 port of [**walidboulanouar/freefall**](https://github.com/walidboulanouar/freefall) (MIT), with clean-room MIT implementations inspired by ideas from open ai skydivd).
 
 Released under the [MIT License](LICENSE).
 
