@@ -5,6 +5,7 @@
 </a>
 
 ### **Hands-free open-source alternative to OpenAI Skydive — native on Windows 10 & 11.**
+> **Community Edition:** Independent, unofficial Windows desktop edition built on top of [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall) (MIT) — adding a native Tauri v2 GUI, 3-state floating pill, and hands-free VAD voice loop. For official upstream releases, see [walidboulanouar/freefall/releases](https://github.com/walidboulanouar/freefall/releases).
 
 *Voice + screen AI desktop agent built with Rust, Tauri v2, and native Win32 APIs. Zero Electron bloat. Works with Gemini, OpenAI, Claude, DeepSeek, OpenRouter & 100% free local Ollama.*
 
