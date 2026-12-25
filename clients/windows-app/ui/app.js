@@ -546,10 +546,8 @@ async function boot() {
   $("btn-ptt").addEventListener("mouseup", () => stopMic(true));
   $("btn-ptt").addEventListener("mouseleave", () => { if (isRecording) stopMic(true); });
   $("btn-stop").addEventListener("click", () => {
-    window.speechSynthesis?.cancel();
-    stopVoiceOut();
+    hardStopLocalLoops("stop button");
     invoke("stop_session");
-    $("btn-stop").classList.add("hidden");
   });
   $("btn-clear-draw").addEventListener("click", () => invoke("clear_drawings"));
   $("btn-reconnect").addEventListener("click", () => {
@@ -676,7 +674,7 @@ async function boot() {
     const active = ["Thinking", "Working", "Waiting", "Listening"].includes(payload.label);
     setActivity(payload.label, active);
     if (payload.detail) appendLog(payload.detail);
-    if (payload.label === "Paused") $("btn-stop").classList.add("hidden");
+    if (payload.label === "Paused") hardStopLocalLoops(payload.detail || "paused");
   });
   await listen("ff:say", ({ payload }) => {
     $("say-box").textContent = payload.text;
@@ -827,11 +825,33 @@ function stopContinuousScroll() {
   }
 }
 
+function hardStopLocalLoops(reason = "") {
+  stopContinuousScroll();
+  if (v04State.taskQueue.length > 0) {
+    v04State.taskQueue.length = 0;
+    updateQueuePill();
+  }
+  v04State.taskBusy = false;
+  updateLivePillState(false);
+  window.speechSynthesis?.cancel();
+  stopVoiceOut();
+  $("btn-stop")?.classList.add("hidden");
+  $("btn-compact-stop")?.classList.add("hidden");
+  if (reason) appendLog(`Safety stop: ${reason}`);
+}
+
 function startContinuousScroll(dir = "down", intervalMs = 900) {
   stopContinuousScroll();
   v04State.scrollDir = dir;
-  v04State.scrollMs = Math.max(200, Math.min(2500, intervalMs));
+  v04State.scrollMs = Math.max(250, Math.min(2500, intervalMs));
+  const startedAt = Date.now();
   v04State.scrollTimer = setInterval(() => {
+    // Hard 60s safety ceiling so continuous scrolling can never run forever
+    if (Date.now() - startedAt > 60000) {
+      stopContinuousScroll();
+      appendLog("Continuous scroll auto-stopped after 60s safety limit.");
+      return;
+    }
     invoke("send_request", { text: `scroll ${v04State.scrollDir} 2` }).catch(() => {});
   }, v04State.scrollMs);
 }
@@ -1082,12 +1102,37 @@ function initAutonomousControls() {
   });
   $("btn-compact-stop")?.addEventListener("click", () => enqueueOrDispatch("stop"));
 
-  // Track active task state & drain multitasking taskQueue automatically
+  // Immediate kill signal from Rust input hooks (Esc x2, user takeover, StopNow)
+  listen("ff:killed", ({ payload }) => {
+    hardStopLocalLoops(payload?.reason || "killed");
+  }).catch(() => {});
+
+  // In-window Esc x2 fallback when the popover itself has keyboard focus
+  let lastEscMs = 0;
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const now = Date.now();
+      if (now - lastEscMs <= 650) {
+        lastEscMs = 0;
+        hardStopLocalLoops("Esc pressed twice");
+        invoke("stop_session").catch(() => {});
+      } else {
+        lastEscMs = now;
+      }
+    }
+  });
+
+  // Track active task state & ONLY drain taskQueue when the previous task completed cleanly ("done")
   listen("ff:task", ({ payload }) => {
-    const active = payload?.state === "active" || payload?.state === "running" || payload?.state === "queued";
+    const state = payload?.state;
+    const active = state === "active" || state === "running" || state === "queued";
     v04State.taskBusy = active;
     $("btn-compact-stop")?.classList.toggle("hidden", !active);
-    if (!active && v04State.taskQueue.length > 0) {
+    if (state === "stopped" || state === "error") {
+      hardStopLocalLoops(`task ${state}`);
+      return;
+    }
+    if (state === "done" && v04State.taskQueue.length > 0) {
       const nextTask = v04State.taskQueue.shift();
       updateQueuePill();
       if (nextTask) {

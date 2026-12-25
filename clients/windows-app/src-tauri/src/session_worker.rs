@@ -77,6 +77,7 @@ fn worker_loop(
     let mut routines_supported = false;
     let mut live_provider: Option<String> = None;
     let mut last_frame = Instant::now() - Duration::from_secs(10);
+    let mut kill_cooldown_until: Option<Instant> = None;
 
     loop {
         // 1. Drain pending UI commands.
@@ -97,6 +98,7 @@ fn worker_loop(
                 &mut routines_supported,
                 &mut live_provider,
                 &mut last_frame,
+                &mut kill_cooldown_until,
             );
         }
 
@@ -107,6 +109,8 @@ fn worker_loop(
                 Ok(Decision::KillAll) => {
                     task_active = false;
                     live_on = false;
+                    kill_cooldown_until = Some(Instant::now() + Duration::from_secs(2));
+                    emit(&app, "ff:killed", json!({ "reason": "esc" }));
                     emit(
                         &app,
                         "ff:label",
@@ -116,6 +120,9 @@ fn worker_loop(
                     let _ = c.send_draw_event("cleared", None, Some("user"));
                 }
                 Ok(Decision::Interrupt) => {
+                    task_active = false;
+                    kill_cooldown_until = Some(Instant::now() + Duration::from_millis(1200));
+                    emit(&app, "ff:killed", json!({ "reason": "takeover" }));
                     emit(
                         &app,
                         "ff:label",
@@ -175,6 +182,7 @@ fn worker_loop(
                 &mut routines_supported,
                 &mut live_provider,
                 &mut last_frame,
+                &mut kill_cooldown_until,
             );
         }
 
@@ -203,6 +211,7 @@ fn handle_cmd(
     routines_supported: &mut bool,
     live_provider: &mut Option<String>,
     last_frame: &mut Instant,
+    kill_cooldown_until: &mut Option<Instant>,
 ) {
     match cmd {
         WorkerCmd::Disconnect => {
@@ -266,6 +275,10 @@ fn handle_cmd(
             routine_only,
             replay,
         } => {
+            if kill_cooldown_until.is_some_and(|until| Instant::now() < until) {
+                emit(app, "ff:log", json!({ "text": "Stopped: ignored request during safety cooldown." }));
+                return;
+            }
             if let Some(c) = client.as_mut() {
                 c.resume();
                 let _ = c.capture_once();
@@ -316,9 +329,11 @@ fn handle_cmd(
         WorkerCmd::StopNow => {
             *task_active = false;
             *live_on = false;
+            *kill_cooldown_until = Some(Instant::now() + Duration::from_secs(2));
             if let Some(c) = client.as_mut() {
                 let _ = c.stop_now(NackScope::Escape);
             }
+            emit(app, "ff:killed", json!({ "reason": "stop" }));
             emit(app, "ff:overlay", json!({ "kind": "clear" }));
             emit(app, "ff:label", json!({ "label": "Paused", "detail": "Stopped by user" }));
         }
