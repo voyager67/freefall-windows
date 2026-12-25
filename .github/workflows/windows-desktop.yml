@@ -104,4 +104,8 @@ jobs:
         run: |
           EXTRA_FLAGS=""
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then EXTRA_FLAGS="--prerelease"; fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/freefall-windows-x64.zip dist/freefall-desktop.exe dist/freefall-windows.exe --generate-notes $EXTRA_FLAGS
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/freefall-windows-x64.zip dist/freefall-desktop.exe dist/freefall-windows.exe --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/freefall-windows-x64.zip dist/freefall-desktop.exe dist/freefall-windows.exe --generate-notes $EXTRA_FLAGS
+          fi
