@@ -212,6 +212,9 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
 
 impl WinInput {
     fn drive(&mut self, events: &[PlannedEvent], target: Option<TargetBinding>) -> Result<&'static str, String> {
+        if monitor::physical_escape_down() {
+            return Err("stopped: Escape key pressed".into());
+        }
         // SAFETY: GetAsyncKeyState only reads key state.
         keys::modifier_guard(
             &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0,

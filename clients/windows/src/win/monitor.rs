@@ -12,6 +12,7 @@ use freefall_client_core::safety::UserEvent;
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PostThreadMessageW,
     SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_QUIT,
@@ -50,6 +51,17 @@ impl Drop for SyntheticGuard {
     fn drop(&mut self) {
         SYNTHETIC_ACTIVE.store(false, Ordering::SeqCst);
     }
+}
+
+/// Hardware-level check for a physical Escape key press (VK_ESCAPE = 0x1B),
+/// independent of low-level hooks or window focus. Ignored only while our own
+/// SendInput call is actively executing.
+pub fn physical_escape_down() -> bool {
+    if SYNTHETIC_ACTIVE.load(Ordering::SeqCst) {
+        return false;
+    }
+    // SAFETY: GetAsyncKeyState is a pure read of keyboard hardware state.
+    unsafe { GetAsyncKeyState(0x1B) < 0 }
 }
 
 /// The user-input count; `u64::MAX` once the hooks are lost (Esc twice can

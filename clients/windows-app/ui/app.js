@@ -827,12 +827,19 @@ function stopContinuousScroll() {
 
 function hardStopLocalLoops(reason = "") {
   stopContinuousScroll();
+  v04State.dictationOn = false;
   if (v04State.taskQueue.length > 0) {
     v04State.taskQueue.length = 0;
     updateQueuePill();
   }
+  if (appState.liveOn) {
+    appState.liveOn = false;
+    $("btn-live")?.classList.remove("live-on");
+    stopMic(false);
+  }
   v04State.taskBusy = false;
   updateLivePillState(false);
+  document.body.classList.remove("pill-holding");
   window.speechSynthesis?.cancel();
   stopVoiceOut();
   $("btn-stop")?.classList.add("hidden");
@@ -1107,18 +1114,11 @@ function initAutonomousControls() {
     hardStopLocalLoops(payload?.reason || "killed");
   }).catch(() => {});
 
-  // In-window Esc x2 fallback when the popover itself has keyboard focus
-  let lastEscMs = 0;
+  // Single physical Escape press immediately stops any active task, scroll, dictation, or live session
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      const now = Date.now();
-      if (now - lastEscMs <= 650) {
-        lastEscMs = 0;
-        hardStopLocalLoops("Esc pressed twice");
-        invoke("stop_session").catch(() => {});
-      } else {
-        lastEscMs = now;
-      }
+      hardStopLocalLoops("Escape key pressed");
+      invoke("stop_session").catch(() => {});
     }
   });
 

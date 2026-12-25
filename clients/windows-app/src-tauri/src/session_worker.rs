@@ -45,6 +45,35 @@ pub fn spawn_worker(app: AppHandle) -> SessionHandle {
     let (tx, rx) = mpsc::channel::<WorkerCmd>();
     let (confirm_tx, confirm_rx) = mpsc::channel::<(String, bool)>();
     let confirm_rx = Arc::new(Mutex::new(confirm_rx));
+
+    // Dedicated OS-level Escape key emergency watcher: works in EVERY mode,
+    // EVERY setting, with or without an API key, even if another window has focus.
+    #[cfg(windows)]
+    {
+        let esc_app = app.clone();
+        let esc_tx = tx.clone();
+        let _ = std::thread::Builder::new()
+            .name("freefall-esc-watcher".into())
+            .spawn(move || {
+                let mut was_down = false;
+                loop {
+                    let down = freefall_windows::win::monitor::physical_escape_down();
+                    if down && !was_down {
+                        emit(&esc_app, "ff:killed", json!({ "reason": "Escape key pressed" }));
+                        emit(&esc_app, "ff:overlay", json!({ "kind": "clear" }));
+                        emit(
+                            &esc_app,
+                            "ff:label",
+                            json!({ "label": "Paused", "detail": "Stopped: Escape key pressed" }),
+                        );
+                        let _ = esc_tx.send(WorkerCmd::StopNow);
+                    }
+                    was_down = down;
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            });
+    }
+
     std::thread::Builder::new()
         .name("freefall-session".into())
         .spawn(move || worker_loop(app, rx, confirm_rx))
