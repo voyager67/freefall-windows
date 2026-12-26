@@ -13,6 +13,7 @@ not for the terminal.
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -79,10 +80,13 @@ def report(status: dict | None, app: Path | None, now: float | None = None) -> t
     if status is None:
         if app is None:
             return ["Freefall.app: not found in /Applications or ~/Applications (CLI only)."], []
-        return [f"Freefall.app at {app}: no check recorded yet."], [
-            "Open Freefall.app once (open -a Freefall) so it records its own permissions, then run freefall doctor again. "
+        open_hint = (
+            "Open Freefall Desktop once so it records its status, then run freefall doctor again."
+            if os.name == "nt"
+            else "Open Freefall.app once (open -a Freefall) so it records its own permissions, then run freefall doctor again. "
             "The permissions listed at the top belong to this terminal, not to Freefall.app."
-        ]
+        )
+        return [f"Freefall.app at {app}: no check recorded yet."], [open_hint]
     where = status.get("app_path") or (str(app) if app else "Freefall.app")
     lines = [f"Freefall.app's own permissions (recorded by the app {_age(status['checked_at'], now)}, {where}):"]
     lines.append(f"  {'Screen Recording':<17} {'ok' if status['screen_recording'] else 'MISSING'}")

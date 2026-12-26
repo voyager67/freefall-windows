@@ -552,11 +552,17 @@ def terminal_permission_fixes(perms: list[tuple[str, str, str]], host_app: str) 
         if status == "ok" or name not in PERM_PANES:
             continue
         pane, label, effect = PERM_PANES[name]
-        fixes.append(
-            f"{name} is off, so {effect} Open System Settings > Privacy & Security > {label}, turn on "
-            f"{host_app}, then quit and reopen it. Shortcut: "
-            f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'"
-        )
+        if sys.platform == "win32":
+            fixes.append(
+                f"{name} is off, so {effect} Open Windows Settings > Privacy & security > {label}, "
+                f"enable access for {host_app}, then restart it."
+            )
+        else:
+            fixes.append(
+                f"{name} is off, so {effect} Open System Settings > Privacy & Security > {label}, turn on "
+                f"{host_app}, then quit and reopen it. Shortcut: "
+                f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'"
+            )
     return fixes
 
 

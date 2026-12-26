@@ -40,7 +40,7 @@ Act with tools as soon as the request is clear, even mid-sentence; harmless step
 
 Tools:
 - act(lines): run Freefall command lines in order, one per item:
-    click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
+    open "App"         click @"target"     double @"target"  move @"target"    scroll @"target" 0 5
     type "text"        press enter         press {"ctrl" if sys.platform == "win32" else "cmd"}+a       wait 300
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
@@ -53,6 +53,7 @@ Tools:
   @"target" becomes the target's centre. Drawings fade after a few seconds; Esc clears them.
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
+CRITICAL: Never say you opened an app, clicked, or typed unless you actually called `act` (or `task`) AND its result shows `screen_changed=true` (or `check` confirms it). If `screen_changed` is false or `front_app` is not the target app, focus or open the target app and retry before telling the user it is done.
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
 
 ACT_LINE_LIMIT = 12
@@ -700,6 +701,14 @@ class LiveAgent:
         batch = tuple(lines)  # the checked batch, unchanged across awaits
         done: list[str] = []
         denials = self.denials
+        before_frame = self.s.ring.newest() if getattr(self.s, "ring", None) is not None else None
+        before_img: Image.Image | None = None
+        if before_frame is not None and getattr(before_frame, "jpeg", None):
+            try:
+                with Image.open(BytesIO(before_frame.jpeg)) as im:
+                    before_img = im.convert("RGB")
+            except Exception:
+                before_img = None
         async with self.act_lock:
             if self.denials != denials:
                 return {"ok": False, "done": done, "error": QUEUED_AFTER_DENY}
@@ -739,7 +748,25 @@ class LiveAgent:
                             now = self.s.clock.now()
                             self.playing_until = max(now, self.playing_until) + len(pcm_chunk) / 2 / OUT_RATE
                             await self.s.emit_media(3, pcm_chunk)
-        return {"ok": True, "done": done}
+        result: dict[str, Any] = {"ok": True, "done": done}
+        ring = getattr(self.s, "ring", None)
+        after_frame = ring.newest() if ring is not None else None
+        if after_frame is not None:
+            meta = getattr(after_frame, "meta", None) or {}
+            front = meta.get("app") or meta.get("front_app") or meta.get("window_title")
+            if isinstance(front, str) and front.strip():
+                result["front_app"] = front.strip()
+            if before_img is not None and getattr(after_frame, "jpeg", None):
+                if before_frame is not None and after_frame.seq == before_frame.seq:
+                    result["screen_changed"] = False
+                else:
+                    try:
+                        with Image.open(BytesIO(after_frame.jpeg)) as im:
+                            frac, box = diff_box(before_img, im.convert("RGB"))
+                        result["screen_changed"] = box is not None and frac > 0.001
+                    except Exception:
+                        pass
+        return result
 
     async def tool_draw(self, lines: list[str] | str = ()) -> dict:
         """Draw lines only (draw.py), through the same path as act: the brain's

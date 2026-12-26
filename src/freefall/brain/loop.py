@@ -97,6 +97,15 @@ ADOPT_NEVER = frozenset(
         "com.apple.coreservices.uiagent",
         "com.apple.usernotificationcenter",
         "com.apple.localauthentication.uiagent",
+        # Windows UAC, credential prompts, and lock/logon UI: never auto-type into them.
+        "consent.exe",
+        "consent",
+        "credentialuibroker.exe",
+        "credentialuibroker",
+        "lockapp.exe",
+        "lockapp",
+        "logonui.exe",
+        "logonui",
     }
 )
 RETARGET_POLL_S = 0.05

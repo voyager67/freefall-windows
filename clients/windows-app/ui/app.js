@@ -62,7 +62,13 @@ async function startMic() {
       appendLog(note);
       await new Promise((r) => setTimeout(r, 250));
     }
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") await audioCtx.resume();
     const src = audioCtx.createMediaStreamSource(micStream);
@@ -79,8 +85,11 @@ async function startMic() {
       const bytes = downsampleTo24kPcm16(samples, audioCtx.sampleRate);
       invoke("send_audio_chunk", { pcm: bytes }).catch(() => {});
     };
+    const silentSink = audioCtx.createGain();
+    silentSink.gain.value = 0;
     src.connect(processor);
-    processor.connect(audioCtx.destination);
+    processor.connect(silentSink);
+    silentSink.connect(audioCtx.destination);
     isRecording = true;
     $("btn-ptt").classList.add("recording");
     $("btn-ptt").textContent = "🎤 Listening...";
@@ -204,8 +213,17 @@ function providerMeta(name) {
   return appState.providers.find((p) => p.name === name) || appState.providers[0];
 }
 
+function cleanApiKey(raw) {
+  return (raw || "").trim().replace(/^["']+|["']+$/g, "").trim();
+}
+
 function renderKeysList() {
   const wrap = $("keys-list");
+  // Preserve any unsaved text the user typed into key inputs across re-renders.
+  const drafts = {};
+  wrap.querySelectorAll("input[data-acc]").forEach((inp) => {
+    if (inp.value) drafts[inp.dataset.acc] = inp.value;
+  });
   wrap.innerHTML = "";
   for (const p of appState.providers) {
     if (!p.key_account) continue;
@@ -214,17 +232,20 @@ function renderKeysList() {
     row.className = "row gap";
     row.innerHTML = `
       <span style="width:90px;font-weight:600;">${p.name}</span>
-      <input type="password" placeholder="${saved ? "•••••••• (saved)" : p.key_hint}" class="grow" data-acc="${p.key_account}" />
+      <input type="password" placeholder="${saved ? "•••••••• (Saved in Windows Credential Manager)" : p.key_hint}" class="grow" data-acc="${p.key_account}" />
+      ${saved ? `<span class="small" style="color:#4ade80;font-weight:600;">Saved ✓</span>` : ""}
       <button class="btn ghost small" data-save="${p.key_account}">Save</button>
       ${saved ? `<button class="btn ghost small" data-del="${p.key_account}">✕</button>` : ""}
     `;
+    const inp = row.querySelector("input[data-acc]");
+    if (inp && drafts[p.key_account]) inp.value = drafts[p.key_account];
     wrap.appendChild(row);
   }
   wrap.querySelectorAll("[data-save]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const acc = btn.dataset.save;
       const input = wrap.querySelector(`input[data-acc="${acc}"]`);
-      const val = input.value.trim();
+      const val = cleanApiKey(input.value);
       if (!val) return;
       try {
         appState.keys_saved = await invoke("save_api_key", { account: acc, secret: val });
@@ -562,6 +583,9 @@ async function boot() {
         await new Promise((r) => setTimeout(r, 300));
       }
       appState.liveOn = nextOn;
+      if (appState.liveOn && v04State.wakeOn) {
+        await setWakeWord(false);
+      }
       $("btn-live").classList.toggle("live-on", appState.liveOn);
       await invoke("set_live_mode", { on: appState.liveOn });
       if (appState.liveOn) startMic();
@@ -619,6 +643,16 @@ async function boot() {
     appState.settings.live_provider = $("set-live-provider").value.trim();
     appState.settings.live_duplex = $("set-live-duplex").checked;
     try {
+      // Auto-save any API key typed into Settings so Save Settings never discards it.
+      const keyInputs = $("keys-list").querySelectorAll("input[data-acc]");
+      for (const inp of keyInputs) {
+        const val = cleanApiKey(inp.value);
+        if (val) {
+          appState.keys_saved = await invoke("save_api_key", { account: inp.dataset.acc, secret: val });
+          inp.value = "";
+          appendLog(`Saved ${inp.dataset.acc} in Windows Credential Manager.`);
+        }
+      }
       const msg = await invoke("save_settings", { newSettings: appState.settings, restartBrain: true });
       applySettingsToUI();
       appendLog(msg);
@@ -742,7 +776,10 @@ async function boot() {
     if (payload.active) startMic();
     else stopMic(true);
   });
-  await listen("ff:voice_out", ({ payload }) => playVoiceOutPcm(payload?.pcm));
+  await listen("ff:voice_out", ({ payload }) => {
+    if (appState.settings && appState.settings.speak_replies === false) return;
+    playVoiceOutPcm(payload?.pcm);
+  });
   await listen("ff:live", ({ payload }) => {
     if (!payload) return;
     if (payload.type === "state" && payload.data) {
@@ -844,7 +881,11 @@ function hardStopLocalLoops(reason = "") {
   stopVoiceOut();
   $("btn-stop")?.classList.add("hidden");
   $("btn-compact-stop")?.classList.add("hidden");
-  if (reason) appendLog(`Safety stop: ${reason}`);
+  const now = Date.now();
+  if (reason && now - (v04State.lastStopLogMs || 0) > 600) {
+    v04State.lastStopLogMs = now;
+    appendLog(`Safety stop: ${reason}`);
+  }
 }
 
 function startContinuousScroll(dir = "down", intervalMs = 900) {
@@ -976,7 +1017,10 @@ function handleSpokenTranscript(raw) {
 }
 
 async function setWakeWord(on) {
-  v04State.wakeOn = !!on;
+  const want = !!on;
+  if (want && v04State.wakeStarting) return;
+  const wasOn = !!v04State.wakeOn;
+  v04State.wakeOn = want;
   updateLivePillState(v04State.taskBusy);
   $("btn-wake")?.classList.toggle("wake-on", v04State.wakeOn);
   if (!v04State.wakeOn) {
@@ -987,16 +1031,34 @@ async function setWakeWord(on) {
     showMicMeter(false);
     document.body.classList.remove("pill-holding");
     duckVoiceOut(false);
-    appendLog("Hands-free mic OFF.");
+    if (wasOn) appendLog("Hands-free mic OFF.");
     return;
   }
+  v04State.wakeStarting = true;
   try {
+    if (appState.liveOn) {
+      appState.liveOn = false;
+      $("btn-live")?.classList.remove("live-on");
+      stopMic(false);
+      await invoke("set_live_mode", { on: false }).catch(() => {});
+    }
     if (!appState.connected) {
       const note = await invoke("connect_session");
       appendLog(note);
       await new Promise((r) => setTimeout(r, 250));
     }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!v04State.wakeOn) return;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+    if (!v04State.wakeOn) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     if (ctx.state === "suspended") await ctx.resume();
     const src = ctx.createMediaStreamSource(stream);
@@ -1069,7 +1131,9 @@ async function setWakeWord(on) {
           v04State.vadSpeaking = false;
           document.body.classList.remove("pill-holding");
           duckVoiceOut(false);
-          if (now - speechStartMs >= MIN_SPEECH_MS) {
+          const lastSent = v04State.lastVadEndMs || 0;
+          if (now - speechStartMs >= MIN_SPEECH_MS && now - lastSent >= 1800) {
+            v04State.lastVadEndMs = now;
             setActivity("Thinking", true);
             invoke("send_audio_end").catch((err) => appendLog(`Hands-free audio end: ${err}`));
           } else {
@@ -1082,8 +1146,11 @@ async function setWakeWord(on) {
       }
     };
 
+    const silentVadSink = ctx.createGain();
+    silentVadSink.gain.value = 0;
     src.connect(proc);
-    proc.connect(ctx.destination);
+    proc.connect(silentVadSink);
+    silentVadSink.connect(ctx.destination);
     v04State.vadStream = stream;
     v04State.vadCtx = ctx;
     v04State.vadProcessor = proc;
@@ -1093,6 +1160,8 @@ async function setWakeWord(on) {
     v04State.wakeOn = false;
     updateLivePillState(v04State.taskBusy);
     $("btn-wake")?.classList.remove("wake-on");
+  } finally {
+    v04State.wakeStarting = false;
   }
 }
 
@@ -1111,14 +1180,28 @@ function initAutonomousControls() {
 
   // Immediate kill signal from Rust input hooks (Esc x2, user takeover, StopNow)
   listen("ff:killed", ({ payload }) => {
+    if (payload?.silent && !v04State.scrollTimer && v04State.taskQueue.length === 0 && !appState.liveOn && !isRecording && !v04State.wakeOn) {
+      return;
+    }
     hardStopLocalLoops(payload?.reason || "killed");
   }).catch(() => {});
 
   // Single physical Escape press immediately stops any active task, scroll, dictation, or live session
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      hardStopLocalLoops("Escape key pressed");
-      invoke("stop_session").catch(() => {});
+      const anythingActive = !!(
+        v04State.taskBusy ||
+        v04State.scrollTimer ||
+        v04State.taskQueue.length > 0 ||
+        appState.liveOn ||
+        isRecording ||
+        v04State.wakeOn
+      );
+      if (v04State.wakeOn) setWakeWord(false);
+      if (anythingActive) {
+        hardStopLocalLoops("Escape key pressed");
+        invoke("stop_session").catch(() => {});
+      }
     }
   });
 

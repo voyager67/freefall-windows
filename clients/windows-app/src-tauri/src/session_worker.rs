@@ -1,6 +1,7 @@
 //! Dedicated background worker owning the active `freefall_client_core::session::Client`
 //! and real Windows backends, bridging WebSocket events to the Tauri popover and overlay.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -45,13 +46,17 @@ pub fn spawn_worker(app: AppHandle) -> SessionHandle {
     let (tx, rx) = mpsc::channel::<WorkerCmd>();
     let (confirm_tx, confirm_rx) = mpsc::channel::<(String, bool)>();
     let confirm_rx = Arc::new(Mutex::new(confirm_rx));
+    let active_flag = Arc::new(AtomicBool::new(false));
 
     // Dedicated OS-level Escape key emergency watcher: works in EVERY mode,
     // EVERY setting, with or without an API key, even if another window has focus.
+    // When idle, it only emits a silent kill to stop any local UI loop without
+    // flashing "Paused" or triggering a cooldown when the user presses Esc in other apps.
     #[cfg(windows)]
     {
         let esc_app = app.clone();
         let esc_tx = tx.clone();
+        let esc_active = Arc::clone(&active_flag);
         let _ = std::thread::Builder::new()
             .name("freefall-esc-watcher".into())
             .spawn(move || {
@@ -59,14 +64,19 @@ pub fn spawn_worker(app: AppHandle) -> SessionHandle {
                 loop {
                     let down = freefall_windows::win::monitor::physical_escape_down();
                     if down && !was_down {
-                        emit(&esc_app, "ff:killed", json!({ "reason": "Escape key pressed" }));
-                        emit(&esc_app, "ff:overlay", json!({ "kind": "clear" }));
-                        emit(
-                            &esc_app,
-                            "ff:label",
-                            json!({ "label": "Paused", "detail": "Stopped: Escape key pressed" }),
-                        );
-                        let _ = esc_tx.send(WorkerCmd::StopNow);
+                        if esc_active.load(Ordering::Relaxed) {
+                            emit(&esc_app, "ff:killed", json!({ "reason": "Escape key pressed" }));
+                            emit(&esc_app, "ff:overlay", json!({ "kind": "clear" }));
+                            emit(
+                                &esc_app,
+                                "ff:label",
+                                json!({ "label": "Paused", "detail": "Stopped: Escape key pressed" }),
+                            );
+                            let _ = esc_tx.send(WorkerCmd::StopNow);
+                        } else {
+                            emit(&esc_app, "ff:killed", json!({ "reason": "Escape key pressed", "silent": true }));
+                            emit(&esc_app, "ff:overlay", json!({ "kind": "clear" }));
+                        }
                     }
                     was_down = down;
                     std::thread::sleep(Duration::from_millis(25));
@@ -76,7 +86,7 @@ pub fn spawn_worker(app: AppHandle) -> SessionHandle {
 
     std::thread::Builder::new()
         .name("freefall-session".into())
-        .spawn(move || worker_loop(app, rx, confirm_rx))
+        .spawn(move || worker_loop(app, rx, confirm_rx, active_flag))
         .expect("spawn session worker thread");
     SessionHandle { tx, confirm_tx }
 }
@@ -96,6 +106,7 @@ fn worker_loop(
     app: AppHandle,
     rx: Receiver<WorkerCmd>,
     confirm_rx: Arc<Mutex<Receiver<(String, bool)>>>,
+    active_flag: Arc<AtomicBool>,
 ) {
     #[cfg(windows)]
     let _ = freefall_windows::win::init();
@@ -103,12 +114,14 @@ fn worker_loop(
     let mut client: Option<Client<WsTransport>> = None;
     let mut task_active = false;
     let mut live_on = false;
+    let mut speak_replies = true;
     let mut routines_supported = false;
     let mut live_provider: Option<String> = None;
     let mut last_frame = Instant::now() - Duration::from_secs(10);
     let mut kill_cooldown_until: Option<Instant> = None;
 
     loop {
+        active_flag.store(task_active || live_on, Ordering::Relaxed);
         // 1. Drain pending UI commands.
         let poll_timeout = if client.is_some() {
             Duration::from_millis(25)
@@ -124,6 +137,7 @@ fn worker_loop(
                 &mut client,
                 &mut task_active,
                 &mut live_on,
+                &mut speak_replies,
                 &mut routines_supported,
                 &mut live_provider,
                 &mut last_frame,
@@ -208,6 +222,7 @@ fn worker_loop(
                 &mut client,
                 &mut task_active,
                 &mut live_on,
+                &mut speak_replies,
                 &mut routines_supported,
                 &mut live_provider,
                 &mut last_frame,
@@ -230,6 +245,7 @@ fn worker_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_cmd(
     app: &AppHandle,
     cmd: WorkerCmd,
@@ -237,6 +253,7 @@ fn handle_cmd(
     client: &mut Option<Client<WsTransport>>,
     task_active: &mut bool,
     live_on: &mut bool,
+    speak_replies: &mut bool,
     routines_supported: &mut bool,
     live_provider: &mut Option<String>,
     last_frame: &mut Instant,
@@ -263,6 +280,7 @@ fn handle_cmd(
                 Ok((mut c, created)) => {
                     let _ = c.capture_once();
                     *last_frame = Instant::now();
+                    *speak_replies = settings.speak_replies;
                     // Protocol rule: only send `routines.set` after `session.created.routines == true`.
                     *routines_supported = created.routines == Some(true);
                     *live_provider = if settings.live_duplex
@@ -344,7 +362,7 @@ fn handle_cmd(
                     c.resume();
                 }
                 let res = if on {
-                    c.send_live_start(live_provider.as_deref(), true)
+                    c.send_live_start(live_provider.as_deref(), *speak_replies)
                 } else {
                     c.send_live_stop()
                 };
@@ -356,10 +374,14 @@ fn handle_cmd(
             }
         }
         WorkerCmd::StopNow => {
+            let was_live = *live_on;
             *task_active = false;
             *live_on = false;
             *kill_cooldown_until = Some(Instant::now() + Duration::from_secs(2));
             if let Some(c) = client.as_mut() {
+                if was_live {
+                    let _ = c.send_live_stop();
+                }
                 let _ = c.stop_now(NackScope::Escape);
             }
             emit(app, "ff:killed", json!({ "reason": "stop" }));
@@ -481,7 +503,7 @@ fn open_session(
         requested_mode
     };
 
-    let mut cfg = ClientConfig::new("freefall-windows/0.5.0-beta.1");
+    let mut cfg = ClientConfig::new("freefall-windows/0.5.0-beta.2");
     cfg.mode = effective_mode;
     cfg.drive_consent = settings.drive_consent;
     cfg.enable_draw = true;
